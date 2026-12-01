@@ -520,7 +520,7 @@ def envia(novos: list[dict], url: str, avisos: list[str]) -> None:
     _send_email(f"DOU | MegaEdu: {n} {'atos' if n > 1 else 'ato'}", _html(novos, url, avisos), dest)
 
 
-def _lista(partes: list[str]) -> str:
+def _junta(partes: list[str]) -> str:
     return partes[0] if len(partes) == 1 else ", ".join(partes[:-1]) + " e " + partes[-1]
 
 
@@ -544,13 +544,13 @@ def avisa_secoes_faltando(faltou: list[tuple[str, str]],
     if faltou:
         partes = [f"{sec} de {data.replace('-', '/')}" for data, sec in faltou]
         frases.append(f"O site do Diário Oficial não abriu {'as seções' if len(partes) > 1 else 'a seção'} "
-                      f"{L.esc(_lista(partes))} até as {hora}.")
+                      f"{L.esc(_junta(partes))} até as {hora}.")
         resumo.append(", ".join(dict.fromkeys(sec for _d, sec in faltou)) + " não abriu")
     if atos:
         n = sum(atos.values())
         partes = [f"{sec} de {data.replace('-', '/')} ({q})" for (data, sec), q in sorted(atos.items())]
         frases.append(f"{n} {'atos não abriram' if n > 1 else 'ato não abriu'} até as {hora}: "
-                      f"{L.esc(_lista(partes))}. {'Neles' if n > 1 else 'Nele'} só o título e o resumo "
+                      f"{L.esc(_junta(partes))}. {'Neles' if n > 1 else 'Nele'} só o título e o resumo "
                       f"foram conferidos.")
         if any(data != hoje for data, _s in atos):
             frases.append("Os de dias anteriores podem já ter sido lidos em outra rodada.")
