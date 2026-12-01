@@ -517,23 +517,38 @@ _HDR = {
 }
 
 
+_FALHAS_CONTEUDO: set[str] = set()  # links de atos que não abriram na rodada
+
+
+def avisa_atos_faltando() -> None:
+    """Aviso na página da rodada no GitHub quando algum ato não abriu: nele só
+    o título e o resumo foram conferidos."""
+    if _FALHAS_CONTEUDO:
+        print(f"::warning::{len(_FALHAS_CONTEUDO)} atos do DOU não abriram; só título e resumo conferidos.")
+
+
 def _baixar_conteudo_pagina(url: str) -> str:
     if not url:
         return ""
     if url in _CONTENT_CACHE:
         return _CONTENT_CACHE[url]
+    from dou_comum import pagina_bloqueada
     page_text = None
     for attempt in range(3):
         try:
             r = requests.get(url, timeout=40, headers=_HDR, allow_redirects=True)
             r.raise_for_status()
+            if pagina_bloqueada(r.text):
+                raise RuntimeError("página de bloqueio ou incompleta no lugar do ato")
             page_text = r.text
+            _FALHAS_CONTEUDO.discard(url)
             break
         except Exception as e:
             if attempt < 2:
                 time.sleep(5 * (attempt + 1))
             else:
                 print(f"[conteudo] falha ao baixar (3 tentativas) {url}: {e}")
+                _FALHAS_CONTEUDO.add(url)
                 return ""
 
     try:
@@ -1866,3 +1881,4 @@ if __name__ == "__main__":
         enviar_pendente(os.getenv("DOU_EMAIL_PENDENTE", "").strip())
     else:
         executar_tudo()
+    avisa_atos_faltando()

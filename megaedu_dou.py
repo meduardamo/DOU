@@ -36,7 +36,6 @@ import os
 import re
 import sys
 import json
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import dou_comum as C
@@ -398,11 +397,13 @@ def _precisa_baixar(it: dict, regras: list[Regra]) -> list[Regra]:
 
 
 FALTOU: list[tuple[str, str]] = []  # (data, seção) que o site não abriu na rodada
+ATOS_FALTOU: dict[tuple[str, str], int] = {}  # (data, seção): atos que não abriram
 
 
 def varre(datas: list[str], regras: list[Regra]) -> list[dict]:
     fila = []
     vistos = set()
+    origem = {}
     pares = [(d, s) for d in datas for s in SECOES]
     global FALTOU
     lidas, FALTOU = C.edicoes(pares)
@@ -419,11 +420,14 @@ def varre(datas: list[str], regras: list[Regra]) -> list[dict]:
             if cand:
                 vistos.add(lk)
                 fila.append((it, cand))
+                origem[lk] = (data, sec)
                 n += 1
         print(f"[{data} {sec}] {len(itens)} itens, {n} a baixar")
 
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        textos = list(ex.map(lambda x: C.texto_ato(C.link(x[0]), por_paragrafo=True), fila))
+    textos = C.textos_atos([C.link(it) for it, _c in fila])
+    ATOS_FALTOU.clear()
+    for lk in C.FALHAS & origem.keys():
+        ATOS_FALTOU[origem[lk]] = ATOS_FALTOU.get(origem[lk], 0) + 1
 
     achados = []
     for (it, cand), texto in zip(fila, textos):
@@ -516,28 +520,47 @@ def envia(novos: list[dict], url: str, avisos: list[str]) -> None:
     _send_email(f"DOU | MegaEdu: {n} {'atos' if n > 1 else 'ato'}", _html(novos, url, avisos), dest)
 
 
-def avisa_secoes_faltando(faltou: list[tuple[str, str]]) -> None:
+def _lista(partes: list[str]) -> str:
+    return partes[0] if len(partes) == 1 else ", ".join(partes[:-1]) + " e " + partes[-1]
+
+
+def avisa_secoes_faltando(faltou: list[tuple[str, str]],
+                          atos: dict[tuple[str, str], int] | None = None) -> None:
     """Email curto só para a equipe da Eixo (endereços @eixogov.com de
-    DESTINATARIOS_MEGAEDU) quando o site não abriu alguma seção nem depois da
-    espera. O cliente não recebe."""
+    DESTINATARIOS_MEGAEDU) quando o site não abriu alguma seção, ou atos de uma
+    seção lida, nem depois da espera. O cliente não recebe."""
     from dou_unificado import _pick_recipients, _send_email
     import email_layout as L
 
     dest = [e for e in _pick_recipients("DESTINATARIOS_MEGAEDU", env_fallback="DESTINATARIOS_MEGAEDU")
             if e.lower().endswith("@eixogov.com")]
-    if not faltou or not dest:
+    atos = atos or {}
+    if not (faltou or atos) or not dest:
         return
-    partes = [f"{sec} de {data.replace('-', '/')}" for data, sec in faltou]
-    lista = partes[0] if len(partes) == 1 else ", ".join(partes[:-1]) + " e " + partes[-1]
     agora = datetime.now(C.TZ_BR)
-    texto = (f"O site do Diário Oficial não abriu {'as seções' if len(partes) > 1 else 'a seção'} "
-             f"{L.esc(lista)} até as {agora.hour}h{agora:%M}. A equipe de Dados roda de novo "
-             f"quando o site voltar.")
-    secs = ", ".join(dict.fromkeys(sec for _d, sec in faltou))
     hoje = agora.strftime("%d-%m-%Y")
+    hora = f"{agora.hour}h{agora:%M}"
+    frases, resumo = [], []
+    if faltou:
+        partes = [f"{sec} de {data.replace('-', '/')}" for data, sec in faltou]
+        frases.append(f"O site do Diário Oficial não abriu {'as seções' if len(partes) > 1 else 'a seção'} "
+                      f"{L.esc(_lista(partes))} até as {hora}.")
+        resumo.append(", ".join(dict.fromkeys(sec for _d, sec in faltou)) + " não abriu")
+    if atos:
+        n = sum(atos.values())
+        partes = [f"{sec} de {data.replace('-', '/')} ({q})" for (data, sec), q in sorted(atos.items())]
+        frases.append(f"{n} {'atos não abriram' if n > 1 else 'ato não abriu'} até as {hora}: "
+                      f"{L.esc(_lista(partes))}. {'Neles' if n > 1 else 'Nele'} só o título e o resumo "
+                      f"foram conferidos.")
+        if any(data != hoje for data, _s in atos):
+            frases.append("Os de dias anteriores podem já ter sido lidos em outra rodada.")
+        resumo.append(f"{n} {'atos não abriram' if n > 1 else 'ato não abriu'}")
+    frases.append("A equipe de Dados roda de novo quando o site voltar.")
+    texto = " ".join(frases)
+    resumo = " e ".join(resumo)
     html = L.pagina("DOU MegaEdu", "Edição incompleta", hoje.replace("-", "/"), L.nota(texto),
-                    previa=f"{secs} não abriu")
-    _send_email(f"DOU MegaEdu - {hoje} | {secs} não abriu", html, dest)
+                    previa=resumo)
+    _send_email(f"DOU MegaEdu - {hoje} | {resumo}", html, dest)
 
 
 # ---------------------------------------------------------------------------
@@ -578,7 +601,7 @@ def main():
     print(f"+{len(novos)} linhas em {ABA_ACHADOS}." if novos else "nada novo na planilha.")
     if novos:
         envia(novos, url, avisos)
-    avisa_secoes_faltando(FALTOU)
+    avisa_secoes_faltando(FALTOU, ATOS_FALTOU)
 
 
 if __name__ == "__main__":

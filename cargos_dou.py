@@ -165,6 +165,9 @@ def _baixar_conteudo_pagina(url: str) -> str:
     try:
         r = HTTP.get(url, timeout=(10, 75), headers=HDR, allow_redirects=True)
         r.raise_for_status()
+        from dou_comum import pagina_bloqueada
+        if pagina_bloqueada(r.text):
+            raise RuntimeError("página de bloqueio ou incompleta no lugar do ato")
         soup = BeautifulSoup(r.text, "html.parser")
         for t in soup(["script", "style", "noscript"]):
             t.decompose()
@@ -185,7 +188,9 @@ def _baixar_conteudo_pagina(url: str) -> str:
             txt = txt[:CONTEUDO_MAX] + "…"
         _CONTENT_CACHE[url] = txt
         return txt
-    except Exception:
+    except Exception as e:
+        print(f"falha ao baixar {url}: {e}")
+        print("::warning::ato do DOU não abriu no DOU Cargos (ver o log).")
         return ""
 
 def _get_jsonarray_from_leitura(data_str: str, secao: str) -> list[dict]:

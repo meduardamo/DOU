@@ -70,7 +70,7 @@ def confere_pagina_sem_lista(html: str, data: str, secao: str) -> None:
     titulo = re.search(r"<title[^>]*>(.*?)</title>", html or "", flags=re.S | re.I)
     titulo = " ".join(titulo.group(1).split())[:80] if titulo else ""
     print(f"[{data} {secao}] página sem lista de atos: {len(html or '')} caracteres, título \"{titulo}\"")
-    if "request rejected" in (html or "").lower() or len(html or "") < 5000:
+    if pagina_bloqueada(html):
         raise RuntimeError("página de bloqueio ou incompleta no lugar do DOU")
     util = datetime.strptime(data, "%d-%m-%Y").weekday() < 5
     if util and secao in ("DO1", "DO2", "DO3"):
@@ -137,8 +137,16 @@ def edicoes(pares: list[tuple[str, str]], espera_min: float | None = None
     return lidas, faltam
 
 
+FALHAS: set[str] = set()  # links de atos que não abriram na última tentativa
+
+
+def pagina_bloqueada(html: str) -> bool:
+    """Página de bloqueio do site, ou curta demais para ser uma página do DOU."""
+    return "request rejected" in (html or "").lower() or len(html or "") < 5000
+
+
 def texto_ato(url: str, por_paragrafo: bool = False) -> str:
-    """Texto do ato. Vazio se a página não abrir.
+    """Texto do ato. Vazio se a página não abrir; nesse caso o link fica em FALHAS.
 
     Padrão: quebra de linha em todo elemento, inclusive no verbo em negrito
     ("NOMEAR\nFULANO"), que é o que a transição espera. Com por_paragrafo=True,
@@ -151,11 +159,15 @@ def texto_ato(url: str, por_paragrafo: bool = False) -> str:
                 time.sleep(8 * (tentativa + 1))
                 continue
             r.raise_for_status()
+            if pagina_bloqueada(r.text):
+                raise RuntimeError("página de bloqueio ou incompleta no lugar do ato")
             html = r.text
             break
         except Exception as e:
             print(f"falha ao baixar {url}: {e}")
+            FALHAS.add(url)
             return ""
+    FALHAS.discard(url)
     soup = BeautifulSoup(html, "html.parser")
     bloco = soup.select_one("article#materia div.texto-dou") or soup.select_one("div.texto-dou")
     if not bloco:
@@ -165,6 +177,32 @@ def texto_ato(url: str, por_paragrafo: bool = False) -> str:
         txt = "\n".join(p for p in ps if p) or bloco.get_text(" ", strip=True)
         return re.sub(r"[ \t]+", " ", txt).strip()
     return re.sub(r"[ \t]+", " ", bloco.get_text("\n", strip=True)).strip()
+
+
+def textos_atos(urls: list[str], espera_max_min: float = 60) -> list[str]:
+    """Textos dos atos (por parágrafo), na ordem dos links.
+
+    Com DOU_ESPERA_MIN, os que não abriram são tentados de novo a cada 10 min;
+    nenhuma passada nova começa depois de espera_max_min desde o início, para
+    a rodada caber nas 6h do GitHub somada à espera das seções. O que sobrar
+    fica em FALHAS."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    inicio = time.monotonic()
+    espera = float(os.getenv("DOU_ESPERA_MIN") or 0) > 0
+    textos: dict[str, str] = {}
+    fila = list(dict.fromkeys(urls))
+    while True:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            textos.update(zip(fila, ex.map(lambda u: texto_ato(u, por_paragrafo=True), fila)))
+        fila = [u for u in fila if u in FALHAS]
+        if not fila or not espera or time.monotonic() - inicio + 600 > espera_max_min * 60:
+            break
+        print(f"{len(fila)} atos não abriram; nova tentativa em 10 min.")
+        time.sleep(600)
+    if fila:
+        print(f"::warning::{len(fila)} atos do DOU não abriram.")
+    return [textos.get(u, "") for u in urls]
 
 
 def datas_padrao() -> list[str]:

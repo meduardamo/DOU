@@ -499,6 +499,8 @@ def varre(datas: list[str]) -> list[dict]:
                 achados.extend(extrai_desenho(it, texto))
             if conanda:
                 achados.extend(extrai_conanda(it, texto))
+    if C.FALHAS:
+        print(f"::warning::{len(C.FALHAS)} atos do DOU não abriram; ficam para a próxima rodada.")
     return achados
 
 
