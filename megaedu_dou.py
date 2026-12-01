@@ -59,6 +59,10 @@ LARGURAS = [90, 60, 60, 120, 260, 100, 220, 260, 280, 520, 120]
 JANELA_PADRAO = 150  # "por perto", quando a regra não diz quantos caracteres
 VAZIO = {"", "-", "—", "–"}
 
+# Sigla que em outro órgão quer dizer outra coisa (SGP = Secretaria de Gestão de
+# Pessoas): sem contexto na planilha, exige um destes por perto.
+SIGLA_PERTO = {"sgp": "MEC, Ministério da Educação ou Gestão Presente por perto"}
+
 
 # ---------------------------------------------------------------------------
 # Termo -> expressão regular sobre o texto normalizado
@@ -141,6 +145,11 @@ class Regra:
             if not self.termos:
                 self.problemas.append("sem termos")
             self._le_contexto(g("Precisa ter também"))
+            if not self.contexto and not self.exigidos and not self.problemas:
+                soltas = [norm(t) for t, _rx in self.termos if norm(t) in SIGLA_PERTO]
+                if soltas:
+                    self.contexto_so = set(soltas)
+                    self._le_perto(SIGLA_PERTO[soltas[0]])
         self._le_ignorar(g("Ignorar se tiver"))
 
     # -- Precisa ter também --------------------------------------------------
