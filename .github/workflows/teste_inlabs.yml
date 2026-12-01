@@ -1,0 +1,24 @@
+name: Teste INLABS
+on:
+  workflow_dispatch:
+    inputs:
+      datas:
+        description: "aaaa-mm-dd separadas por vírgula"
+        default: "2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01"
+permissions:
+  contents: read
+jobs:
+  teste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests==2.32.3
+      - run: python teste_inlabs.py
+        env:
+          INLABS_EMAIL: ${{ secrets.INLABS_EMAIL }}
+          INLABS_SENHA: ${{ secrets.INLABS_SENHA }}
+          DATAS: ${{ inputs.datas }}
