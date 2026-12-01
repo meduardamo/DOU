@@ -46,7 +46,9 @@ SHEET_ID = os.getenv("PLANILHA_MEGAEDU_DOU", "").strip()
 SHEET_ACHADOS = os.getenv("PLANILHA_MEGAEDU_ACHADOS", "").strip() or SHEET_ID
 ABA_REGRAS = "Regras DOU"
 ABA_ACHADOS = "Atos encontrados"
-SECOES = ["DO1", "DO2", "DO3", "DO1E", "DO2E", "DO3E"]
+SECOES = ([s.strip() for s in os.getenv("DOU_SECOES", "").split(",") if s.strip()]
+          or ["DO1", "DO2", "DO3", "DO1E", "DO2E", "DO3E"])
+SEM_EMAIL = os.getenv("DOU_SEM_EMAIL", "").strip().lower() in ("1", "true", "sim")
 
 COLS = ["Data", "Seção", "Regra", "Tema", "O que pega", "Movimento", "Nome",
         "Órgão", "Ato", "Trecho", "Link"]
@@ -543,8 +545,8 @@ def avisa_secoes_faltando(faltou: list[tuple[str, str]],
     frases, resumo = [], []
     if faltou:
         partes = [f"{sec} de {data.replace('-', '/')}" for data, sec in faltou]
-        frases.append(f"O site do Diário Oficial não abriu {'as seções' if len(partes) > 1 else 'a seção'} "
-                      f"{L.esc(_junta(partes))} até as {hora}.")
+        frases.append(f"{'As seções' if len(partes) > 1 else 'A seção'} {L.esc(_junta(partes))} do Diário Oficial não "
+                      f"{'abriram' if len(partes) > 1 else 'abriu'} no INLABS, da Imprensa Nacional, até as {hora}.")
         resumo.append(", ".join(dict.fromkeys(sec for _d, sec in faltou)) + " não abriu")
     if atos:
         n = sum(atos.values())
@@ -555,7 +557,7 @@ def avisa_secoes_faltando(faltou: list[tuple[str, str]],
         if any(data != hoje for data, _s in atos):
             frases.append("Os de dias anteriores podem já ter sido lidos em outra rodada.")
         resumo.append(f"{n} {'atos não abriram' if n > 1 else 'ato não abriu'}")
-    frases.append("A equipe de Dados roda de novo quando o site voltar.")
+    frases.append("A equipe de Dados roda de novo depois.")
     texto = " ".join(frases)
     resumo = " e ".join(resumo)
     html = L.pagina("DOU MegaEdu", "Edição incompleta", hoje.replace("-", "/"), L.nota(texto),
@@ -599,6 +601,9 @@ def main():
     url = f"https://docs.google.com/spreadsheets/d/{SHEET_ACHADOS}/edit#gid={ws.id}"
     novos = C.grava_novos(ws, COLS, achados, _chave)
     print(f"+{len(novos)} linhas em {ABA_ACHADOS}." if novos else "nada novo na planilha.")
+    if SEM_EMAIL:
+        print("Sem email (DOU_SEM_EMAIL).")
+        return
     if novos:
         envia(novos, url, avisos)
     avisa_secoes_faltando(FALTOU, ATOS_FALTOU)

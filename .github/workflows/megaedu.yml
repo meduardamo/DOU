@@ -24,6 +24,15 @@ on:
         description: "Mandar o email só para este endereço (teste). Vazio = destinatários do secret."
         required: false
         default: ""
+      secoes:
+        description: "Só estas seções (DO1,DO2E...). Vazio = todas."
+        required: false
+        default: ""
+      sem_email:
+        description: "Só grava na planilha, sem email."
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: dou-megaedu
@@ -48,6 +57,8 @@ jobs:
 
       - name: Run DOU MegaEdu
         env:
+          INLABS_EMAIL: ${{ secrets.INLABS_EMAIL }}
+          INLABS_SENHA: ${{ secrets.INLABS_SENHA }}
           GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_JSON }}
           PLANILHA_MEGAEDU_DOU: ${{ secrets.PLANILHA_MEGAEDU_DOU }}
           PLANILHA_MEGAEDU_ACHADOS: ${{ secrets.PLANILHA_MEGAEDU_ACHADOS }}
@@ -55,6 +66,8 @@ jobs:
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           DESTINATARIOS_MEGAEDU: ${{ github.event.inputs.para || secrets.DESTINATARIOS_MEGAEDU }}
           DOU_DATE: ${{ github.event.inputs.data }}
+          DOU_SECOES: ${{ github.event.inputs.secoes }}
+          DOU_SEM_EMAIL: ${{ github.event.inputs.sem_email }}
           DOU_ESPERA_MIN: "180"  # seção fora do ar (502): nova tentativa a cada 10 min por até 3h
         run: |
           python megaedu_dou.py

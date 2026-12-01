@@ -45,6 +45,8 @@ jobs:
 
       - name: Run DOU transição
         env:
+          INLABS_EMAIL: ${{ secrets.INLABS_EMAIL }}
+          INLABS_SENHA: ${{ secrets.INLABS_SENHA }}
           GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_JSON }}
           PLANILHA_TRANSICAO: ${{ secrets.PLANILHA_TRANSICAO }}
           EMAIL: ${{ secrets.EMAIL }}

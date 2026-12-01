@@ -1836,8 +1836,9 @@ def avisa_secoes_faltando(data: str, secoes: list[str]) -> None:
     lista = ", ".join(secoes)
     agora = now_br()
     hora = f"{agora.hour}h{agora:%M}"
-    texto = (f"O site do Diário Oficial não abriu {'as seções' if len(secoes) > 1 else 'a seção'} "
-             f"{L.esc(lista)} de {dia} até as {hora}. A equipe de Dados roda de novo quando o site voltar.")
+    texto = (f"{'As seções' if len(secoes) > 1 else 'A seção'} {L.esc(lista)} do Diário Oficial de {dia} não "
+             f"{'abriram' if len(secoes) > 1 else 'abriu'} no INLABS, da Imprensa Nacional, até as {hora}. "
+             f"A equipe de Dados roda de novo depois.")
     html = L.pagina("DOU Regular", "Edição incompleta", dia, L.nota(texto),
                     previa=f"{lista} não abriu")
     _send_email(f"DOU Regular - {data} | {lista} não abriu", html,

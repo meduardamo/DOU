@@ -69,6 +69,8 @@ jobs:
 
       - name: Run DOU scraping regular
         env:
+          INLABS_EMAIL: ${{ secrets.INLABS_EMAIL }}
+          INLABS_SENHA: ${{ secrets.INLABS_SENHA }}
           GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_JSON }}
           PLANILHA: ${{ secrets.PLANILHA }}
           PLANILHA_CLIENTES: ${{ secrets.PLANILHA_CLIENTES }}

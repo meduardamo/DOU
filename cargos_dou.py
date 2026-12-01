@@ -427,7 +427,7 @@ def salva_planilha(achados: list[dict]):
     print(f"+{add} linhas anexadas.")
 
 if __name__ == "__main__":
-    data_str = os.getenv("DOU_DATE", "").strip() or today_dou()
-    conteudo = raspa_dou2_dia(data_str, secoes=["DO2", "DO2E"])
-    achados = procura_cargos(conteudo)
-    salva_planilha(achados)
+    # DOU_DATE aceita várias datas separadas por vírgula (recuperação).
+    for data_str in (os.getenv("DOU_DATE", "").strip() or today_dou()).split(","):
+        conteudo = raspa_dou2_dia(data_str.strip(), secoes=["DO2", "DO2E"])
+        salva_planilha(procura_cargos(conteudo))

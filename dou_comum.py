@@ -59,26 +59,6 @@ def link(it: dict) -> str:
     return it.get("link") or URL_ATO + (it.get("urlTitle") or "")
 
 
-def confere_pagina_sem_lista(html: str, data: str, secao: str) -> None:
-    """Página 200 sem a lista de atos: levanta RuntimeError se não dá para
-    tratar como dia sem atos.
-
-    - Página de bloqueio ("Request Rejected") ou curta demais para ser a do
-      DOU: nunca é dia sem atos.
-    - DO1, DO2 e DO3 em dia útil: a edição existe, então falta a lista. Em
-      feriado nacional isso dá um aviso a mais.
-    - Extra, sábado e domingo: é normal não ter edição.
-    Em 30/11/2026 o robô leu 0 itens nas seis seções e não avisou ninguém."""
-    titulo = re.search(r"<title[^>]*>(.*?)</title>", html or "", flags=re.S | re.I)
-    titulo = " ".join(titulo.group(1).split())[:80] if titulo else ""
-    print(f"[{data} {secao}] página sem lista de atos: {len(html or '')} caracteres, título \"{titulo}\"")
-    if pagina_bloqueada(html):
-        raise RuntimeError("página de bloqueio ou incompleta no lugar do DOU")
-    util = datetime.strptime(data, "%d-%m-%Y").weekday() < 5
-    if util and secao in ("DO1", "DO2", "DO3"):
-        raise RuntimeError("dia útil sem a lista de atos")
-
-
 def edicao(data: str, secao: str) -> list[dict] | None:
     """Itens de uma seção (DO1, DO2E...) num dia dd-mm-aaaa, lidos do INLABS.
     None se não deu para ler depois das tentativas."""
@@ -87,9 +67,9 @@ def edicao(data: str, secao: str) -> list[dict] | None:
             return inlabs.edicao(data, secao)
         except Exception as e:
             print(f"[{data} {secao}] tentativa {tentativa + 1}: {e}")
-            inlabs.esquece()
             if "ainda não está" in str(e):  # não adianta insistir em segundos
                 break
+            inlabs.esquece()
             time.sleep(10 * (tentativa + 1))
     print(f"[{data} {secao}] não respondeu")
     return None
@@ -117,11 +97,12 @@ def edicoes(pares: list[tuple[str, str]], espera_min: float | None = None
         if not faltam or resta <= 0:
             break
         pausa = min(600, resta)
-        print(f"DOU fora do ar em {', '.join(f'{d} {s}' for d, s in faltam)}; "
+        print(f"DOU não leu {', '.join(f'{d} {s}' for d, s in faltam)}; "
               f"nova tentativa em {pausa / 60:.0f} min.")
         time.sleep(pausa)
+        inlabs.esquece()  # relê a pasta do dia com login novo
     for d, s in faltam:
-        print(f"::warning::DOU {d} {s} não respondeu; fica para a próxima rodada.")
+        print(f"::warning::DOU {d} {s} não abriu no INLABS; fica para a próxima rodada.")
     return lidas, faltam
 
 
