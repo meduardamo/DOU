@@ -57,9 +57,30 @@ def link(it: dict) -> str:
     return URL_ATO + (it.get("urlTitle") or "")
 
 
+def confere_pagina_sem_lista(html: str, data: str, secao: str) -> None:
+    """Página 200 sem a lista de atos: levanta RuntimeError se não dá para
+    tratar como dia sem atos.
+
+    - Página de bloqueio ("Request Rejected") ou curta demais para ser a do
+      DOU: nunca é dia sem atos.
+    - DO1, DO2 e DO3 em dia útil: a edição existe, então falta a lista. Em
+      feriado nacional isso dá um aviso a mais.
+    - Extra, sábado e domingo: é normal não ter edição.
+    Em 30/11/2026 o robô leu 0 itens nas seis seções e não avisou ninguém."""
+    titulo = re.search(r"<title[^>]*>(.*?)</title>", html or "", flags=re.S | re.I)
+    titulo = " ".join(titulo.group(1).split())[:80] if titulo else ""
+    print(f"[{data} {secao}] página sem lista de atos: {len(html or '')} caracteres, título \"{titulo}\"")
+    if "request rejected" in (html or "").lower() or len(html or "") < 5000:
+        raise RuntimeError("página de bloqueio ou incompleta no lugar do DOU")
+    util = datetime.strptime(data, "%d-%m-%Y").weekday() < 5
+    if util and secao in ("DO1", "DO2", "DO3"):
+        raise RuntimeError("dia útil sem a lista de atos")
+
+
 def edicao(data: str, secao: str) -> list[dict] | None:
     """Itens de uma seção (DO1, DO2E...) num dia dd-mm-aaaa, com o campo "secao".
-    None se o site não responder (502 etc.) depois das tentativas."""
+    None se o site não responder (502, página de bloqueio etc.) depois das
+    tentativas."""
     url = f"https://www.in.gov.br/leiturajornal?data={data}&secao={secao}"
     for tentativa in range(3):
         try:
@@ -72,6 +93,7 @@ def edicao(data: str, secao: str) -> list[dict] | None:
                 m = re.search(r'(\{"jsonArray"\s*:\s*\[.*?\]\s*\})', r.text, flags=re.S)
                 raw = m.group(1) if m else ""
             if not raw:
+                confere_pagina_sem_lista(r.text, data, secao)
                 return []
             raw = raw[raw.find("{"): raw.rfind("}") + 1]
             arr = json.loads(raw).get("jsonArray", []) or []

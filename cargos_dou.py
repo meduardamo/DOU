@@ -209,6 +209,8 @@ def _get_jsonarray_from_leitura(data_str: str, secao: str) -> list[dict]:
         raw_json = (m.group(1).strip() if m else "")
 
     if not raw_json:
+        from dou_comum import confere_pagina_sem_lista
+        confere_pagina_sem_lista(r.text, data_str, secao)
         return []
 
     payload = json.loads(raw_json)
@@ -229,6 +231,7 @@ def raspa_dou2_dia(data_str: str, secoes: list[str]) -> dict:
             print(f"[{sec}] itens: {len(arr)}")
         except Exception as e:
             print(f"[{sec}] erro: {e}")
+            print(f"::warning::DOU {data_str} {sec} não respondeu.")
     print(f"Total coletado (DO2/DO2E): {len(combined['jsonArray'])}")
     return combined
 
