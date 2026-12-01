@@ -2,28 +2,32 @@ name: Teste INLABS
 on:
   workflow_dispatch:
     inputs:
+      script:
+        default: "olha_inlabs.py"
       datas:
-        description: "aaaa-mm-dd separadas por vírgula"
         default: "2026-11-25"
 permissions:
   contents: read
 jobs:
   teste:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: pip install -q -r requirements.txt
-      - run: python teste_inlabs.py > /dev/null
+      - run: python "$SCRIPT"
         env:
+          SCRIPT: ${{ inputs.script }}
+          DATAS: ${{ inputs.datas }}
           INLABS_EMAIL: ${{ secrets.INLABS_EMAIL }}
           INLABS_SENHA: ${{ secrets.INLABS_SENHA }}
-          DATAS: ${{ inputs.datas }}
-      - run: for d in $(echo "$DATAS" | tr ',' ' '); do python compara_inlabs.py $d; done
-        env:
-          DATAS: ${{ inputs.datas }}
           GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_JSON }}
+          PLANILHA: ${{ secrets.PLANILHA }}
           PLANILHA_CLIENTES: ${{ secrets.PLANILHA_CLIENTES }}
+          PLANILHA_CARGOS: ${{ secrets.PLANILHA_CARGOS }}
+          PLANILHA_TRANSICAO: ${{ secrets.PLANILHA_TRANSICAO }}
+          PLANILHA_MEGAEDU_DOU: ${{ secrets.PLANILHA_MEGAEDU_DOU }}
+          PLANILHA_MEGAEDU_ACHADOS: ${{ secrets.PLANILHA_MEGAEDU_ACHADOS }}
