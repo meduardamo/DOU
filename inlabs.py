@@ -1,0 +1,122 @@
+"""Leitura do DOU pelo INLABS, o canal de download da Imprensa Nacional.
+
+Um zip por seção e dia, com um XML por ato (ato longo vem em vários, -1, -2...,
+com o mesmo idMateria). Devolve itens com os mesmos campos da listagem do
+in.gov.br (title, content, hierarchyStr, artType, pubDate), mais:
+
+    link   página do PDF + "#ato=<idMateria>", porque vários atos dividem a
+           mesma página e o XML não traz o link da página do ato
+    html   texto integral do ato, guardado também em TEXTOS[link]
+
+A lista de arquivos da pasta do dia diz o que existe. Não dá para pedir um zip
+e interpretar a recusa: seção sem edição devolve a página "Request Rejected".
+Secrets: INLABS_EMAIL e INLABS_SENHA.
+"""
+
+import io
+import os
+import re
+import time
+import zipfile
+import xml.etree.ElementTree as ET
+from datetime import datetime
+
+import requests
+from bs4 import BeautifulSoup
+
+BASE = "https://inlabs.in.gov.br"
+CAB = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+       "origem": "736372697074"}  # cabeçalho do script oficial
+RESUMO_MAX = 400  # corte da listagem do site
+
+TEXTOS: dict[str, str] = {}  # link -> html do ato
+_SESSAO: requests.Session | None = None
+_PASTAS: dict[str, set[str]] = {}  # dia -> zips da pasta
+
+
+def _sessao() -> requests.Session:
+    global _SESSAO
+    if _SESSAO is None:
+        email, senha = os.getenv("INLABS_EMAIL", "").strip(), os.getenv("INLABS_SENHA", "").strip()
+        if not email or not senha:
+            raise RuntimeError("secrets INLABS_EMAIL e INLABS_SENHA não definidos")
+        s = requests.Session()
+        r = s.post(f"{BASE}/logar.php", data={"email": email, "password": senha},
+                   headers=CAB, timeout=(10, 60))
+        r.raise_for_status()
+        if not s.cookies.get("inlabs_session_cookie"):
+            raise RuntimeError("INLABS não aceitou o login")
+        _SESSAO = s
+    return _SESSAO
+
+
+def esquece() -> None:
+    """Nova tentativa: refaz o login e relê as pastas."""
+    global _SESSAO
+    _SESSAO = None
+    _PASTAS.clear()
+
+
+def _pasta(dia: str) -> set[str]:
+    """Zips da pasta do dia (aaaa-mm-dd). Dia sem pasta devolve a página
+    inicial, sem zip nenhum: conjunto vazio."""
+    if dia not in _PASTAS:
+        r = _sessao().get(f"{BASE}/index.php?p={dia}", headers=CAB, timeout=(10, 60))
+        r.raise_for_status()
+        if "INLABS" not in r.text or "Sair" not in r.text:
+            raise RuntimeError("a pasta do dia não abriu no INLABS")
+        _PASTAS[dia] = set(re.findall(re.escape(dia) + r"-DO\d\w*\.zip", r.text))
+    return _PASTAS[dia]
+
+
+def _corrido(html: str) -> str:
+    t = " ".join(BeautifulSoup(html or "", "html.parser").get_text(" ").split())
+    return re.sub(r"\s+([,.;:)])", r"\1", t)
+
+
+def _item(partes: list, secao: str) -> dict:
+    a = partes[0]
+    html = "".join(p.findtext("body/Texto") or "" for p in partes)
+    titulo = " ".join((a.findtext("body/Identifica") or "").split())
+    corrido = _corrido(html)
+    resumo = corrido[:RESUMO_MAX].rstrip() + "..." if len(corrido) > RESUMO_MAX else corrido
+    link = f'{a.get("pdfPage") or BASE}#ato={a.get("idMateria")}'
+    TEXTOS[link] = html
+    return {"title": titulo or a.get("artType") or "", "content": resumo,
+            "hierarchyStr": " ".join((a.get("artCategory") or "").split()),
+            "artType": a.get("artType") or "", "pubDate": a.get("pubDate") or "",
+            "idMateria": a.get("idMateria"), "link": link, "secao": secao}
+
+
+def le_zip(conteudo: bytes, secao: str) -> list[dict]:
+    z = zipfile.ZipFile(io.BytesIO(conteudo))
+    atos: dict[str, list] = {}
+    for n in z.namelist():
+        if not n.lower().endswith(".xml"):
+            continue
+        a = ET.fromstring(z.read(n)).find("article")
+        m = re.search(r"-(\d+)\.xml$", n, re.I)
+        atos.setdefault(a.get("idMateria"), []).append((int(m.group(1)) if m else 0, n, a))
+    return [_item([a for _o, _n, a in sorted(v, key=lambda x: x[:2])], secao) for v in atos.values()]
+
+
+def edicao(data: str, secao: str) -> list[dict]:
+    """Itens de uma seção num dia dd-mm-aaaa. RuntimeError se não deu para ler,
+    ou se DO1, DO2 ou DO3 não está na pasta em dia útil (ainda não saiu; em
+    feriado dá um aviso a mais). Extra ou fim de semana sem arquivo: []."""
+    d = datetime.strptime(data, "%d-%m-%Y")
+    dia = d.strftime("%Y-%m-%d")
+    nome = f"{dia}-{secao}.zip"
+    if nome not in _pasta(dia):
+        if d.weekday() < 5 and secao in ("DO1", "DO2", "DO3"):
+            raise RuntimeError("a seção ainda não está no INLABS")
+        return []
+    r = _sessao().get(f"{BASE}/index.php?p={dia}&dl={nome}", headers=CAB, timeout=(10, 180))
+    r.raise_for_status()
+    if r.content[:2] != b"PK":
+        raise RuntimeError(f"resposta do INLABS não é o arquivo ({len(r.content)} bytes)")
+    itens = le_zip(r.content, secao)
+    if not itens:
+        raise RuntimeError("arquivo do INLABS sem atos")
+    time.sleep(1)
+    return itens

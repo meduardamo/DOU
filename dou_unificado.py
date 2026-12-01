@@ -532,9 +532,17 @@ def _baixar_conteudo_pagina(url: str) -> str:
         return ""
     if url in _CONTENT_CACHE:
         return _CONTENT_CACHE[url]
+    import inlabs
     from dou_comum import pagina_bloqueada
     page_text = None
-    for attempt in range(3):
+    if url in inlabs.TEXTOS:
+        # O XML não tem a classe dou-paragraph: parágrafo comum vem sem classe.
+        s = BeautifulSoup(f'<div class="texto-dou">{inlabs.TEXTOS[url]}</div>', "html.parser")
+        for p in s.find_all("p"):
+            if not p.get("class"):
+                p["class"] = ["dou-paragraph"]
+        page_text = str(s)
+    for attempt in range(0 if page_text is not None else 3):
         try:
             r = requests.get(url, timeout=40, headers=_HDR, allow_redirects=True)
             r.raise_for_status()
@@ -712,7 +720,7 @@ def procura_termos(conteudo_raspado: dict | None, campo_secao: str = "secao") ->
     for r in conteudo_raspado["jsonArray"]:
         titulo = r.get("title", "Título não disponível")
         resumo = r.get("content", "")
-        link = URL_BASE + (r.get("urlTitle", "") or "")
+        link = r.get("link") or URL_BASE + (r.get("urlTitle", "") or "")
         data_pub = (r.get("pubDate", "") or "")[:10]
         secao = (r.get(campo_secao, "") or "").strip().upper()
         eh_secao_3 = secao in {"DO3", "DO3E"}
@@ -736,7 +744,7 @@ def procura_termos(conteudo_raspado: dict | None, campo_secao: str = "secao") ->
             continue
 
         # Busca a palavra-chave no conteúdo COMPLETO (título + resumo + corpo).
-        conteudo_pagina = _baixar_conteudo_pagina(link) if r.get("urlTitle") else ""
+        conteudo_pagina = _baixar_conteudo_pagina(link) if r.get("link") or r.get("urlTitle") else ""
 
         # O título+resumo do DOU muitas vezes não diz que tipo de ato é; o
         # corpo da página diz. Cada página é um ato só, então repetir o filtro
@@ -928,7 +936,7 @@ def procura_termos_clientes(conteudo_raspado: dict | None, campo_secao: str = "s
     for r in conteudo_raspado["jsonArray"]:
         titulo = r.get("title", "Título não disponível")
         resumo = r.get("content", "")
-        link = URL_BASE + (r.get("urlTitle", "") or "")
+        link = r.get("link") or URL_BASE + (r.get("urlTitle", "") or "")
         data_pub = (r.get("pubDate", "") or "")[:10]
         secao = (r.get(campo_secao, "") or "").strip().upper()
         eh_secao_3 = secao in {"DO3", "DO3E"}
@@ -954,7 +962,7 @@ def procura_termos_clientes(conteudo_raspado: dict | None, campo_secao: str = "s
             continue
 
         # Busca as keywords do cliente no conteúdo COMPLETO (título + resumo + corpo).
-        conteudo_pagina = _baixar_conteudo_pagina(link) if r.get("urlTitle") else ""
+        conteudo_pagina = _baixar_conteudo_pagina(link) if r.get("link") or r.get("urlTitle") else ""
 
         if _is_fora_de_escopo(f"{titulo}\n{resumo}\n{conteudo_pagina or ''}", apenas_ato=True):
             continue
@@ -1118,6 +1126,26 @@ def _fix_header(ws, all_vals: list[list], header: list[str]) -> None:
         all_vals.insert(0, header)
 
 
+URL_ATO_ANTIGO = "https://www.in.gov.br/en/web/dou/-/"
+
+
+def _antigo(data, secao, titulo, conteudo, *resto) -> tuple:
+    """Ato já gravado com o link da página do ato (leitura anterior ao INLABS):
+    reconhece por data, seção, título e texto. Os 3.000 primeiros caracteres,
+    porque decisões em série (ANS) têm começo igual."""
+    return (data, secao, _normalize_ws(titulo), _normalize_ws(conteudo)[:3000], *resto)
+
+
+def _antigos(all_vals: list[list[str]], cols: list[str], resto: list[str]) -> set[tuple]:
+    i = {c: cols.index(c) for c in ["Data", "Seção", "Portaria", "Conteúdo", "Link", *resto]}
+    out = set()
+    for row in all_vals[1:]:
+        v = lambda c: (row[i[c]].strip() if i[c] < len(row) else "")
+        if v("Link").startswith(URL_ATO_ANTIGO):
+            out.add(_antigo(v("Data"), v("Seção"), v("Portaria"), v("Conteúdo"), *map(v, resto)))
+    return out
+
+
 def salva_na_base(palavras_raspadas: dict | None) -> tuple[int, list, object | None, object | None]:
     if not palavras_raspadas:
         print("Sem resultados gerais para salvar.")
@@ -1149,6 +1177,7 @@ def salva_na_base(palavras_raspadas: dict | None) -> tuple[int, list, object | N
                 row[palavra_idx].strip() if len(row) > palavra_idx else "",
             ))
 
+    antigos = _antigos(all_vals, COLS_GERAL, ["Palavra-chave"])
     rows_to_insert = []
     inserted_items = []
 
@@ -1156,7 +1185,9 @@ def salva_na_base(palavras_raspadas: dict | None) -> tuple[int, list, object | N
         for item in lista:
             href = (item.get("href", "") or "").strip()
             key = (href, palavra)
-            if not href or key in existing:
+            if not href or key in existing or _antigo(
+                    item.get("date", ""), item.get("secao", ""), item.get("title", ""),
+                    item.get("content_page", ""), palavra) in antigos:
                 continue
             rows_to_insert.append([
                 item.get("date", ""),
@@ -1251,6 +1282,7 @@ def salva_por_cliente(por_cliente: dict) -> tuple[int, dict, object | None, dict
                     row[cli_idx].strip() if len(row) > cli_idx else "",
                 ))
 
+        antigos = _antigos(all_vals, COLS_CLIENTE, ["Palavra-chave", "Cliente"])
         new_rows:       list[list] = []
         inserted_items: list[dict] = []
 
@@ -1262,6 +1294,9 @@ def salva_por_cliente(por_cliente: dict) -> tuple[int, dict, object | None, dict
             cli_ = (r[cli_idx]  or "").strip()
             key  = (href, kw, cli_)
             if not href or key in existing or href in descartadas.get(cli, ()):
+                continue
+            if _antigo(r[0], r[COLS_CLIENTE.index("Seção")], r[3], r[COLS_CLIENTE.index("Conteúdo")],
+                       kw, cli_) in antigos:
                 continue
             new_rows.append(r)
             inserted_items.append({

@@ -13,6 +13,7 @@ import unicodedata
 from datetime import datetime, timedelta
 
 import requests
+import inlabs
 from bs4 import BeautifulSoup
 
 try:
@@ -54,7 +55,8 @@ HTTP = _sessao()
 
 
 def link(it: dict) -> str:
-    return URL_ATO + (it.get("urlTitle") or "")
+    """Link do ato: o do INLABS, ou o da página do ato (leitura antiga)."""
+    return it.get("link") or URL_ATO + (it.get("urlTitle") or "")
 
 
 def confere_pagina_sem_lista(html: str, data: str, secao: str) -> None:
@@ -78,30 +80,16 @@ def confere_pagina_sem_lista(html: str, data: str, secao: str) -> None:
 
 
 def edicao(data: str, secao: str) -> list[dict] | None:
-    """Itens de uma seção (DO1, DO2E...) num dia dd-mm-aaaa, com o campo "secao".
-    None se o site não responder (502, página de bloqueio etc.) depois das
-    tentativas."""
-    url = f"https://www.in.gov.br/leiturajornal?data={data}&secao={secao}"
+    """Itens de uma seção (DO1, DO2E...) num dia dd-mm-aaaa, lidos do INLABS.
+    None se não deu para ler depois das tentativas."""
     for tentativa in range(3):
         try:
-            r = HTTP.get(url, timeout=(10, 75), headers=HDR)
-            r.raise_for_status()
-            soup = BeautifulSoup(r.text, "html.parser")
-            params = soup.find("script", {"id": "params"})
-            raw = (params.get_text() if params else "").strip()
-            if not raw:
-                m = re.search(r'(\{"jsonArray"\s*:\s*\[.*?\]\s*\})', r.text, flags=re.S)
-                raw = m.group(1) if m else ""
-            if not raw:
-                confere_pagina_sem_lista(r.text, data, secao)
-                return []
-            raw = raw[raw.find("{"): raw.rfind("}") + 1]
-            arr = json.loads(raw).get("jsonArray", []) or []
-            for it in arr:
-                it["secao"] = secao
-            return [it for it in arr if isinstance(it, dict)]
+            return inlabs.edicao(data, secao)
         except Exception as e:
             print(f"[{data} {secao}] tentativa {tentativa + 1}: {e}")
+            inlabs.esquece()
+            if "ainda não está" in str(e):  # não adianta insistir em segundos
+                break
             time.sleep(10 * (tentativa + 1))
     print(f"[{data} {secao}] não respondeu")
     return None
@@ -151,6 +139,8 @@ def texto_ato(url: str, por_paragrafo: bool = False) -> str:
     Padrão: quebra de linha em todo elemento, inclusive no verbo em negrito
     ("NOMEAR\nFULANO"), que é o que a transição espera. Com por_paragrafo=True,
     uma linha por <p>, com o negrito junto do resto da frase."""
+    if url in inlabs.TEXTOS:
+        return _texto_bloco(BeautifulSoup(inlabs.TEXTOS[url], "html.parser"), por_paragrafo)
     html = ""
     for tentativa in range(3):
         try:
@@ -170,8 +160,10 @@ def texto_ato(url: str, por_paragrafo: bool = False) -> str:
     FALHAS.discard(url)
     soup = BeautifulSoup(html, "html.parser")
     bloco = soup.select_one("article#materia div.texto-dou") or soup.select_one("div.texto-dou")
-    if not bloco:
-        return ""
+    return _texto_bloco(bloco, por_paragrafo) if bloco else ""
+
+
+def _texto_bloco(bloco, por_paragrafo: bool) -> str:
     if por_paragrafo:
         ps = [p.get_text(" ", strip=True) for p in bloco.find_all(["p", "li"])]
         txt = "\n".join(p for p in ps if p) or bloco.get_text(" ", strip=True)
@@ -274,23 +266,38 @@ def formata(sh, ws, larguras: list[int]):
     sh.batch_update({"requests": reqs})
 
 
+def _sem_link(a: dict, chave) -> tuple:
+    """Ato já gravado com o link antigo (in.gov.br): reconhece por data, seção,
+    título e começo do trecho, além dos campos da chave sem o link."""
+    return (chave({**a, "Link": ""}), a.get("Data", ""), a.get("Seção", ""),
+            norm(a.get("Ato")), norm(a.get("Trecho"))[:200])
+
+
 def grava_novos(ws, colunas: list[str], linhas: list[dict], chave) -> list[dict]:
     """Insere no topo só as linhas cuja chave(linha) ainda não está na aba."""
     vals = ws.get_all_values()
-    idx = {c: i for i, c in enumerate(vals[0])} if vals else {}
-    existentes = set()
-    for r in vals[1:]:
-        existentes.add(chave({c: (r[i] if i < len(r) else "") for c, i in idx.items()}))
-    novos = []
-    for a in linhas:
-        k = chave(a)
-        if k in existentes:
-            continue
-        existentes.add(k)
-        novos.append(a)
+    novos = separa_novos(vals, linhas, chave)
     if novos:
         ws.insert_rows([[a.get(c, "") for c in colunas] for a in novos], row=2,
                        value_input_option="RAW")
         # Grade no tamanho dos dados: a aba nasce com uma linha vazia que desce a cada inserção.
         ws.resize(rows=max(len(vals), 1) + len(novos))
+    return novos
+
+
+def separa_novos(vals: list[list[str]], linhas: list[dict], chave) -> list[dict]:
+    idx = {c: i for i, c in enumerate(vals[0])} if vals else {}
+    existentes, antigos = set(), set()
+    for r in vals[1:]:
+        a = {c: (r[i] if i < len(r) else "") for c, i in idx.items()}
+        existentes.add(chave(a))
+        if a.get("Link", "").startswith(URL_ATO):
+            antigos.add(_sem_link(a, chave))
+    novos = []
+    for a in linhas:
+        k = chave(a)
+        if k in existentes or _sem_link(a, chave) in antigos:
+            continue
+        existentes.add(k)
+        novos.append(a)
     return novos

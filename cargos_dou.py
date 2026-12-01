@@ -162,6 +162,13 @@ def _baixar_conteudo_pagina(url: str) -> str:
         return ""
     if url in _CONTENT_CACHE:
         return _CONTENT_CACHE[url]
+    import inlabs
+    if url in inlabs.TEXTOS:
+        txt = BeautifulSoup(inlabs.TEXTOS[url], "html.parser").get_text("\n", strip=True)
+        txt = re.sub(r"[ \t]+", " ", txt).strip()
+        if CONTEUDO_MAX and len(txt) > CONTEUDO_MAX:
+            txt = txt[:CONTEUDO_MAX] + "…"
+        return txt
     try:
         r = HTTP.get(url, timeout=(10, 75), headers=HDR, allow_redirects=True)
         r.raise_for_status()
@@ -193,50 +200,16 @@ def _baixar_conteudo_pagina(url: str) -> str:
         print("::warning::ato do DOU não abriu no DOU Cargos (ver o log).")
         return ""
 
-def _get_jsonarray_from_leitura(data_str: str, secao: str) -> list[dict]:
-    url = f"{DOU_URL_BASE}?data={data_str}&secao={secao}"
-    print(url)
-    r = HTTP.get(url, timeout=(10, 75), headers=HDR, allow_redirects=True)
-    r.raise_for_status()
-    soup = BeautifulSoup(r.text, "html.parser")
-
-    params = soup.find("script", {"id": "params"})
-    raw_json = (params.get_text("\n", strip=True) if params else "") or ""
-    raw_json = raw_json.strip()
-    if raw_json:
-        i = raw_json.find("{")
-        j = raw_json.rfind("}")
-        if i >= 0 and j > i:
-            raw_json = raw_json[i : j + 1]
-
-    if not raw_json:
-        m = re.search(r'(\{"jsonArray"\s*:\s*\[.*?\]\s*\})', r.text, flags=re.S)
-        raw_json = (m.group(1).strip() if m else "")
-
-    if not raw_json:
-        from dou_comum import confere_pagina_sem_lista
-        confere_pagina_sem_lista(r.text, data_str, secao)
-        return []
-
-    payload = json.loads(raw_json)
-    arr = payload.get("jsonArray", []) or []
-    out = []
-    for it in arr:
-        if isinstance(it, dict):
-            it["secao"] = secao
-            out.append(it)
-    return out
-
 def raspa_dou2_dia(data_str: str, secoes: list[str]) -> dict:
+    from dou_comum import edicoes
+
+    lidas, _faltou = edicoes([(data_str, s) for s in secoes])
     combined = {"jsonArray": []}
     for sec in secoes:
-        try:
-            arr = _get_jsonarray_from_leitura(data_str, sec)
+        arr = lidas.get((data_str, sec))
+        if arr is not None:
             combined["jsonArray"].extend(arr)
             print(f"[{sec}] itens: {len(arr)}")
-        except Exception as e:
-            print(f"[{sec}] erro: {e}")
-            print(f"::warning::DOU {data_str} {sec} não respondeu.")
     print(f"Total coletado (DO2/DO2E): {len(combined['jsonArray'])}")
     return combined
 
@@ -285,7 +258,7 @@ def procura_cargos(conteudo_raspado: dict) -> list[dict]:
         titulo = it.get("title", "") or ""
         resumo = it.get("content", "") or ""
         url_title = it.get("urlTitle", "") or ""
-        link = DOU_MATERIA_BASE + url_title
+        link = it.get("link") or DOU_MATERIA_BASE + url_title
 
         data_pub = (it.get("pubDate", "") or "")[:10]
         secao = (it.get("secao") or "").strip()
@@ -387,6 +360,23 @@ def _load_existing_keys(ws):
             out.add(k)
     return out
 
+def _antigo(a: dict) -> tuple:
+    """Ato já gravado com o link da página do ato: reconhece sem o link."""
+    return (a.get("Data", ""), _normalize_ws(a.get("Verbos acionados", "")),
+            _normalize_ws(a.get("Termos de cargo", "")), _normalize_ws(a.get("Título", "")),
+            _normalize_ws(a.get("Conteúdo", ""))[:3000])
+
+def _antigos(vals: list[list[str]]) -> set[tuple]:
+    if len(vals) <= 1:
+        return set()
+    idx = {c: i for i, c in enumerate(vals[0])}
+    out = set()
+    for r in vals[1:]:
+        a = {c: (r[i] if i < len(r) else "") for c, i in idx.items()}
+        if a.get("Link", "").startswith(DOU_MATERIA_BASE):
+            out.add(_antigo(a))
+    return out
+
 def salva_planilha(achados: list[dict]):
     if not achados:
         print("sem itens de clipping.")
@@ -402,6 +392,7 @@ def salva_planilha(achados: list[dict]):
 
     _ensure_header(ws, COLS)
     existing = _load_existing_keys(ws)
+    antigos = _antigos(ws.get_all_values())
 
     rows = []
     add = 0
@@ -413,7 +404,7 @@ def salva_planilha(achados: list[dict]):
             _normalize_ws(a.get("Termos de cargo", "")),
             a.get("Link", ""),
         )
-        if k in existing:
+        if k in existing or _antigo(a) in antigos:
             continue
         existing.add(k)
 

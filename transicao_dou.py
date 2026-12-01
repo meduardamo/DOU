@@ -350,7 +350,7 @@ def extrai(it: dict, texto: str) -> list[dict]:
                 "Nome": _caixa_normal(_nome(seg, verbo)),
                 "Trecho": trecho[:1500] + ("…" if len(trecho) > 1500 else ""),
                 "Ato": it.get("title", ""),
-                "Link": "https://www.in.gov.br/en/web/dou/-/" + (it.get("urlTitle") or ""),
+                "Link": C.link(it),
             })
             break  # um achado por segmento
     return achados
@@ -419,7 +419,7 @@ def extrai_desenho(it: dict, texto: str) -> list[dict]:
         "Nome": "",
         "Trecho": ementa[:1500],
         "Ato": it.get("title", ""),
-        "Link": "https://www.in.gov.br/en/web/dou/-/" + (it.get("urlTitle") or ""),
+        "Link": C.link(it),
     }]
 
 
@@ -472,7 +472,7 @@ def extrai_conanda(it: dict, texto: str) -> list[dict]:
         "Nome": "",
         "Trecho": janela[:1500],
         "Ato": it.get("title", ""),
-        "Link": "https://www.in.gov.br/en/web/dou/-/" + (it.get("urlTitle") or ""),
+        "Link": C.link(it),
     }]
 
 
@@ -488,7 +488,7 @@ def varre(datas: list[str]) -> list[dict]:
         cand = [c for c in cand if any(c[1:])]
         print(f"[{data} {sec}] {len(itens)} itens, {len(cand)} baixados")
         for it, pessoal, desenho, conanda in cand:
-            link = "https://www.in.gov.br/en/web/dou/-/" + (it.get("urlTitle") or "")
+            link = C.link(it)
             if link in vistos:
                 continue
             vistos.add(link)
