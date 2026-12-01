@@ -8,9 +8,11 @@ mexer nelas sem mudar código. Colunas lidas:
     O que pega | Ignorar se tiver | Seção do DOU | Observação
 
 Tipo "Palavra-chave": basta um dos termos, separados por ";". "Precisa ter
-também" aceita três formas:
+também" aceita estas formas:
     - "até ~150 caracteres de: a; b; c"   um desses perto do termo
     - "Só para as siglas X/Y: a, b ou c por perto"   idem, só para X e Y
+    - "Só para as siglas: a, b ou c por perto"   os termos de uma palavra só
+    - "a, b ou c por perto"   um desses perto de qualquer termo
     - "FNDE no texto E "registro de preços" no texto"   todos no ato
 "Ignorar se tiver": se o trecho a ignorar contém o próprio termo (o nome de
 uma coordenação que tem "educação digital" no meio), ele é apagado antes de
@@ -121,6 +123,7 @@ class Regra:
         self.termos = []          # (texto, regex)
         self.contexto = []        # regex que precisa estar perto
         self.contexto_so = set()  # termos (norm) a que o contexto se aplica; vazio = todos
+        self.siglas = {}          # termo (norm) -> regex da sigla no texto original
         self.janela = JANELA_PADRAO
         self.exigidos = []        # regex que precisa estar em qualquer lugar do ato
         self.apagar = []          # trechos apagados antes de procurar o termo
@@ -150,12 +153,19 @@ class Regra:
             self.contexto = [termo_rx(t) for t in _lista(m.group(2))]
             self.contexto = [rx for rx in self.contexto if rx]
             return
+        # Sem dizer quais: vale para os termos de uma palavra só (CITE, CIBE), que
+        # também precisam estar no ato escritos como sigla ("cite" é verbo).
+        m = re.match(r"(?is)\s*s[oó]\s+para\s+as?\s+siglas?\s*:\s*(.+)", txt)
+        if m:
+            siglas = [t for t, _rx in self.termos if len(t.split()) == 1]
+            self.contexto_so = {norm(s) for s in siglas}
+            self.siglas = {norm(s): re.compile(rf"\b(?:{re.escape(s)}|{re.escape(s.upper())})s?\b") for s in siglas}
+            self._le_perto(m.group(1))
+            return
         m = re.match(r"(?is)\s*s[oó]\s+para\s+as?\s+siglas?\s+(.+?)\s*:\s*(.+)", txt)
         if m:
             self.contexto_so = {norm(s) for s in re.split(r"[/,]|\be\b", m.group(1)) if norm(s)}
-            resto = re.sub(r"(?i)\bpor perto\b\.?", "", m.group(2))
-            partes = re.split(r",|\s+ou\s+|\s+e\s+", resto)
-            self.contexto = [rx for rx in (termo_rx(p) for p in partes if p.strip()) if rx]
+            self._le_perto(m.group(2))
             return
         if re.search(r"\bno texto\b", txt, re.I):
             partes = re.split(r"\s+E\s+", txt)
@@ -166,7 +176,17 @@ class Regra:
                     self.exigidos.append(rx)
             if self.exigidos:
                 return
+        # "MEC, FNDE ou Inep por perto": um desses perto de qualquer termo.
+        if re.search(r"(?i)\bpor perto\b\.?\s*$", txt) and ":" not in txt:
+            self._le_perto(txt)
+            if self.contexto:
+                return
         self.problemas.append(f'não entendi "Precisa ter também": {txt}')
+
+    def _le_perto(self, txt: str):
+        resto = re.sub(r"(?i)\bpor perto\b\.?", "", txt)
+        partes = re.split(r",|\s+ou\s+|\s+e\s+", resto)
+        self.contexto = [rx for rx in (termo_rx(p) for p in partes if p.strip()) if rx]
 
     # -- Ignorar se tiver ----------------------------------------------------
     def _le_ignorar(self, txt: str):
@@ -279,7 +299,7 @@ def _secao_num(secao: str) -> str:
     return m.group(0) if m else ""
 
 
-def casa_palavra(regra: Regra, texto_n: str, hier_n: str) -> re.Pattern | None:
+def casa_palavra(regra: Regra, texto_n: str, hier_n: str, original: str = "") -> re.Pattern | None:
     """Devolve o regex do termo que casou, ou None."""
     t = texto_n
     for rx in regra.apagar:
@@ -289,6 +309,9 @@ def casa_palavra(regra: Regra, texto_n: str, hier_n: str) -> re.Pattern | None:
     if regra.exigidos and not all(rx.search(t) for rx in regra.exigidos):
         return None
     for termo, rx in regra.termos:
+        sigla = regra.siglas.get(norm(termo))
+        if sigla and not sigla.search(original):
+            continue
         for m in rx.finditer(t):
             precisa = regra.contexto and (not regra.contexto_so or norm(termo) in regra.contexto_so)
             if not precisa:
@@ -452,7 +475,7 @@ def varre(datas: list[str], regras: list[Regra]) -> list[dict]:
             elif r.nome_rx is not None:
                 linhas = casa_pessoa(r, texto)
             else:
-                rx = casa_palavra(r, texto_n, hier_n)
+                rx = casa_palavra(r, texto_n, hier_n, f'{it.get("title", "")}\n{texto}')
                 if rx:
                     linhas = [{"Movimento": "", "Nome": "",
                                "Trecho": _trecho(paragrafos, rx) or (it.get("content") or "")[:500]}]
