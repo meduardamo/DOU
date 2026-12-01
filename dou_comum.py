@@ -7,6 +7,7 @@ dou_unificado.py tem as suas próprias versões e não usa este módulo.
 
 import json
 import os
+import random
 import re
 import time
 import unicodedata
@@ -62,7 +63,10 @@ def link(it: dict) -> str:
 def edicao(data: str, secao: str) -> list[dict] | None:
     """Itens de uma seção (DO1, DO2E...) num dia dd-mm-aaaa, lidos do INLABS.
     None se não deu para ler depois das tentativas."""
-    for tentativa in range(3):
+    # Com Regular e MegaEdu rodando juntos às 5h40, o INLABS devolve às vezes a
+    # página de entrada no lugar do arquivo; login novo resolve. O sorteio da
+    # pausa evita que as duas rodadas se esbarrem de novo.
+    for tentativa in range(6):
         try:
             return inlabs.edicao(data, secao)
         except Exception as e:
@@ -70,7 +74,7 @@ def edicao(data: str, secao: str) -> list[dict] | None:
             if "ainda não está" in str(e):  # não adianta insistir em segundos
                 break
             inlabs.esquece()
-            time.sleep(10 * (tentativa + 1))
+            time.sleep(random.uniform(3, 10) * (tentativa + 1))
     print(f"[{data} {secao}] não respondeu")
     return None
 
