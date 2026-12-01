@@ -28,6 +28,7 @@ for data in os.environ["DATAS"].split(","):
             if r.status_code != 200 or r.content[:2] != b"PK":
                 print(d, sec, "status", r.status_code, "sem zip,", len(r.content), "bytes")
                 continue
+            os.makedirs("zips", exist_ok=True); open(f"zips/{d}-{sec}.zip","wb").write(r.content)
             z = zipfile.ZipFile(io.BytesIO(r.content))
             xs = [n for n in z.namelist() if n.lower().endswith(".xml")]
             ext = collections.Counter(n.rsplit(".", 1)[-1].lower() for n in z.namelist())

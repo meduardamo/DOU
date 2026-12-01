@@ -22,3 +22,8 @@ jobs:
           INLABS_EMAIL: ${{ secrets.INLABS_EMAIL }}
           INLABS_SENHA: ${{ secrets.INLABS_SENHA }}
           DATAS: ${{ inputs.datas }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zips
+          path: zips
+          retention-days: 1
