@@ -60,7 +60,7 @@ def link(it: dict) -> str:
     return it.get("link") or URL_ATO + (it.get("urlTitle") or "")
 
 
-def edicao(data: str, secao: str) -> list[dict] | None:
+def edicao(data: str, secao: str, *, propagar_login: bool = False) -> list[dict] | None:
     """Itens de uma seção (DO1, DO2E...) num dia dd-mm-aaaa, lidos do INLABS.
     None se não deu para ler depois das tentativas."""
     # Com Regular e MegaEdu rodando juntos às 5h40, o INLABS devolve às vezes a
@@ -74,6 +74,10 @@ def edicao(data: str, secao: str) -> list[dict] | None:
             if "ainda não está" in str(e):  # não adianta insistir em segundos
                 break
             inlabs.esquece()
+            if isinstance(e, inlabs.ErroLogin) and tentativa >= 1:
+                if propagar_login:
+                    raise
+                break
             time.sleep(random.uniform(3, 10) * (tentativa + 1))
     print(f"[{data} {secao}] não respondeu")
     return None
@@ -93,7 +97,11 @@ def edicoes(pares: list[tuple[str, str]], espera_min: float | None = None
     limite = time.monotonic() + espera_min * 60
     while True:
         for p in list(faltam):
-            itens = edicao(*p)
+            try:
+                itens = edicao(*p, propagar_login=True)
+            except inlabs.ErroLogin:
+                print("INLABS recusou o login; interrompendo o ciclo para tentar depois.")
+                break
             if itens is not None:
                 lidas[p] = itens
                 faltam.remove(p)

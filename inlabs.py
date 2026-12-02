@@ -34,6 +34,10 @@ _SESSAO: requests.Session | None = None
 _PASTAS: dict[str, set[str]] = {}  # dia -> zips da pasta
 
 
+class ErroLogin(RuntimeError):
+    """INLABS recusou o login (sem cookie de sessão)."""
+
+
 def _sessao() -> requests.Session:
     global _SESSAO
     if _SESSAO is None:
@@ -45,7 +49,7 @@ def _sessao() -> requests.Session:
                    headers=CAB, timeout=(10, 60))
         r.raise_for_status()
         if not s.cookies.get("inlabs_session_cookie"):
-            raise RuntimeError("INLABS não aceitou o login")
+            raise ErroLogin("INLABS não aceitou o login")
         _SESSAO = s
     return _SESSAO
 
