@@ -1,13 +1,12 @@
 name: DOU Cargos
 
 on:
-  # Disparo em horário exato: cron-job.org, POST /repos/meduardamo/DOU/dispatches
-  # com {"event_type": "raspar-dou-cargos"}. O cron abaixo é só reserva (o do GitHub atrasa de 1h a 13h);
-  # rodar de novo não repete linha: o dedup é pela planilha.
+  # Disparo só externo, em horário exato: cron-job.org, POST /repos/meduardamo/DOU/dispatches
+  # com {"event_type": "raspar-dou-cargos"}. Sem schedule desde 03/12/2026: o cron do GitHub
+  # atrasava de 1h a 13h e só repetia rodadas (o dedup é pela planilha).
+  # Horários no cron-job.org (fuso America/Recife): 7h12.
   repository_dispatch:
     types: [raspar-dou-cargos]
-  schedule:
-    - cron: "12 10 * * *" # 07:12 BRT (10:00 UTC)
   workflow_dispatch:
     inputs:
       data:
@@ -15,7 +14,7 @@ on:
         required: false
         default: ""
 
-# Uma rodada por vez: o disparo externo e a reserva não gravam a mesma linha juntos.
+# Uma rodada por vez: um disparo manual junto com o externo não grava a mesma linha duas vezes.
 concurrency:
   group: dou-cargos
   cancel-in-progress: false

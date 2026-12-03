@@ -1,14 +1,12 @@
 name: DOU Extra
 
 on:
-  # Disparo em horário exato: cron-job.org, POST /repos/meduardamo/DOU/dispatches
-  # com {"event_type": "raspar-dou-extra"}. O cron abaixo é só reserva (o do GitHub atrasa de 1h a 13h);
-  # rodar de novo não repete linha: o dedup é pela planilha.
+  # Disparo só externo, em horário exato: cron-job.org, POST /repos/meduardamo/DOU/dispatches
+  # com {"event_type": "raspar-dou-extra"}. Sem schedule desde 03/12/2026: o cron do GitHub
+  # atrasava de 1h a 13h e só repetia rodadas (o dedup é pela planilha).
+  # Horários no cron-job.org (fuso America/Recife): 12h, 15h, 18h, 21h e 23h.
   repository_dispatch:
     types: [raspar-dou-extra]
-  schedule:
-    # Horários BRT (UTC-3): 12:00, 15:00, 18:00, 21:00, 23:00
-    - cron: '0 0,2,15,18,21 * * *'
   workflow_dispatch:
     inputs:
       data:
