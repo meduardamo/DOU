@@ -1,8 +1,9 @@
-"""Peças comuns das raspagens dedicadas do DOU (transição federal, MegaEdu).
+"""Peças comuns dos robôs do DOU.
 
-Lê a listagem de uma seção do DOU, baixa o texto de um ato, normaliza texto,
-abre planilha com a conta de serviço e formata aba no padrão Eixo. O
-dou_unificado.py tem as suas próprias versões e não usa este módulo.
+Todos leem o DOU por aqui (edicoes, que chama o inlabs.py). Transição e
+MegaEdu usam também o texto do ato, a abertura de planilha com a conta de
+serviço e o formato de aba da Eixo; o Cargos usa a abertura de planilha. O
+dou_unificado.py (clientes) tem planilha, email e alinhamento próprios.
 """
 
 import json
@@ -63,9 +64,10 @@ def link(it: dict) -> str:
 def edicao(data: str, secao: str, *, propagar_login: bool = False) -> list[dict] | None:
     """Itens de uma seção (DO1, DO2E...) num dia dd-mm-aaaa, lidos do INLABS.
     None se não deu para ler depois das tentativas."""
-    # Com Regular e MegaEdu rodando juntos às 5h40, o INLABS devolve às vezes a
-    # página de entrada no lugar do arquivo; login novo resolve. O sorteio da
-    # pausa evita que as duas rodadas se esbarrem de novo.
+    # Às vezes o INLABS devolve a página de entrada no lugar do arquivo (visto
+    # com duas sessões abertas ao mesmo tempo); login novo resolve. Desde 03/12
+    # o Regular e a MegaEdu rodam em sequência no mesmo job, mas as tentativas
+    # ficam para uma rodada manual que cruze com outra.
     for tentativa in range(6):
         try:
             return inlabs.edicao(data, secao)

@@ -11,6 +11,10 @@ in.gov.br (title, content, hierarchyStr, artType, pubDate), mais:
 A lista de arquivos da pasta do dia diz o que existe. Não dá para pedir um zip
 e interpretar a recusa: seção sem edição devolve a página "Request Rejected".
 Secrets: INLABS_EMAIL e INLABS_SENHA.
+
+Com INLABS_PASTA (env), cada zip baixado fica gravado nessa pasta e o próximo
+robô do mesmo job lê de lá sem entrar no INLABS: às 5h40 o Regular baixa e a
+MegaEdu, no passo seguinte, reaproveita (regular.yml).
 """
 
 import io
@@ -104,6 +108,11 @@ def le_zip(conteudo: bytes, secao: str) -> list[dict]:
     return [_item([a for _o, _n, a in sorted(v, key=lambda x: x[:2])], secao) for v in atos.values()]
 
 
+def _guardado(nome: str) -> str | None:
+    pasta = os.getenv("INLABS_PASTA", "").strip()
+    return os.path.join(pasta, nome) if pasta else None
+
+
 def edicao(data: str, secao: str) -> list[dict]:
     """Itens de uma seção num dia dd-mm-aaaa. RuntimeError se não deu para ler,
     ou se DO1, DO2 ou DO3 não está na pasta em dia útil (ainda não saiu; em
@@ -111,6 +120,10 @@ def edicao(data: str, secao: str) -> list[dict]:
     d = datetime.strptime(data, "%d-%m-%Y")
     dia = d.strftime("%Y-%m-%d")
     nome = f"{dia}-{secao}.zip"
+    guardado = _guardado(nome)
+    if guardado and os.path.exists(guardado):
+        with open(guardado, "rb") as f:
+            return le_zip(f.read(), secao)
     if nome not in _pasta(dia):
         if d.weekday() < 5 and secao in ("DO1", "DO2", "DO3"):
             raise RuntimeError("a seção ainda não está no INLABS")
@@ -122,5 +135,9 @@ def edicao(data: str, secao: str) -> list[dict]:
     itens = le_zip(r.content, secao)
     if not itens:
         raise RuntimeError("arquivo do INLABS sem atos")
+    if guardado:
+        os.makedirs(os.path.dirname(guardado), exist_ok=True)
+        with open(guardado, "wb") as f:
+            f.write(r.content)
     time.sleep(1)
     return itens

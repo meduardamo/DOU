@@ -1,16 +1,12 @@
 name: DOU Regular
 
 on:
-  # SEM schedule de proposito. O dou_unificado.py envia email toda vez que
-  # roda, sem trava de 'ja enviei hoje', entao dois gatilhos no mesmo dia
-  # sao dois emails para a equipe. Com o disparo externo das 05:40 pelo
-  # cron-job.org, manter o cron aqui como rede de seguranca causaria
-  # exatamente esse flood. O DOU Extra e que pode enviar ao longo do dia.
-  # Disparo externo, em horario exato. O cron agendado atrasa de 80 a 176 min
-  # (mediana 121, medido em 14 dias), e com isso o DOU so ficava pronto depois
-  # das 7h em 9 dos 14 dias. Um agendador de fora chama
-  # POST /repos/meduardamo/DOU/dispatches com {"event_type": "raspar-dou"}
-  # e o run comeca em segundos. O cron abaixo fica como rede de seguranca.
+  # Disparo só externo, em horário exato: o cron-job.org chama às 05:40
+  # POST /repos/meduardamo/DOU/dispatches com {"event_type": "raspar-dou"} e o
+  # run começa em segundos. Sem schedule: o cron do GitHub atrasava de 80 a 176
+  # min (mediana 121, medido em 14 dias), e o DOU só ficava pronto depois das 7h.
+  # A MegaEdu roda no mesmo job, logo depois da raspagem, e lê do disco os
+  # arquivos que o Regular já baixou do INLABS (INLABS_PASTA).
   repository_dispatch:
     types: [raspar-dou]
 
@@ -21,10 +17,8 @@ on:
         required: false
         default: ""
 
-# Uma rodada por vez. Com o disparo externo somado ao cron de seguranca, dois
-# gatilhos podem se sobrepor num dia de atraso; aconteceu ao vivo em 21/07,
-# quando tres test runs rodaram juntos. Duas raspagens simultaneas do mesmo dia
-# significam trabalho duplicado e risco de notificacao repetida pra equipe.
+# Uma rodada por vez: um disparo manual junto com o das 05:40 não grava nem
+# manda email em dobro (aconteceu em 21/07, com três rodadas de teste juntas).
 concurrency:
   group: dou-regular
   cancel-in-progress: false
@@ -68,7 +62,9 @@ jobs:
           PY
 
       - name: Run DOU scraping regular
+        id: regular
         env:
+          INLABS_PASTA: inlabs
           INLABS_EMAIL: ${{ secrets.INLABS_EMAIL }}
           INLABS_SENHA: ${{ secrets.INLABS_SENHA }}
           GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_JSON }}
@@ -83,7 +79,27 @@ jobs:
         run: |
           python dou_unificado.py regular
 
+      # MegaEdu: ontem e hoje, com as regras da aba "Regras DOU". Roda mesmo se
+      # a raspagem dos clientes falhou; só no disparo das 05:40 (o backfill
+      # manual do Regular não mexe na MegaEdu, que tem o seu megaedu.yml).
+      - name: Run DOU MegaEdu
+        if: ${{ !cancelled() && github.event_name == 'repository_dispatch' }}
+        env:
+          INLABS_PASTA: inlabs
+          INLABS_EMAIL: ${{ secrets.INLABS_EMAIL }}
+          INLABS_SENHA: ${{ secrets.INLABS_SENHA }}
+          GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_JSON }}
+          PLANILHA_MEGAEDU_DOU: ${{ secrets.PLANILHA_MEGAEDU_DOU }}
+          PLANILHA_MEGAEDU_ACHADOS: ${{ secrets.PLANILHA_MEGAEDU_ACHADOS }}
+          EMAIL: ${{ secrets.EMAIL }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          DESTINATARIOS_MEGAEDU: ${{ secrets.DESTINATARIOS_MEGAEDU }}
+          DOU_ESPERA_MIN: "180"  # seção fora do ar (502): nova tentativa a cada 10 min por até 3h
+        run: |
+          python megaedu_dou.py
+
       - name: Run DOU alignment per client tabs
+        if: ${{ !cancelled() && steps.regular.outcome == 'success' }}
         continue-on-error: true  # se o Gemini falhar, o email sai sem a separação
         env:
           GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_JSON }}
