@@ -5,7 +5,6 @@ import json
 import html
 import time
 import unicodedata
-import requests
 import gspread
 from bs4 import BeautifulSoup
 from datetime import datetime, timedelta
@@ -508,15 +507,6 @@ def _is_idec_irrelevante(texto_bruto: str) -> bool:
 CONTEUDO_MAX = int(os.getenv("DOU_CONTEUDO_MAX", "49500"))
 _CONTENT_CACHE: dict[str, str] = {}
 
-_HDR = {
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "User-Agent": (
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/126 Safari/537.36"
-    ),
-}
-
-
 _FALHAS_CONTEUDO: set[str] = set()  # links de atos que não abriram na rodada
 
 
@@ -533,31 +523,18 @@ def _baixar_conteudo_pagina(url: str) -> str:
     if url in _CONTENT_CACHE:
         return _CONTENT_CACHE[url]
     import inlabs
-    from dou_comum import pagina_bloqueada
-    page_text = None
-    if url in inlabs.TEXTOS:
-        # O XML não tem a classe dou-paragraph: parágrafo comum vem sem classe.
-        s = BeautifulSoup(f'<div class="texto-dou">{inlabs.TEXTOS[url]}</div>', "html.parser")
-        for p in s.find_all("p"):
-            if not p.get("class"):
-                p["class"] = ["dou-paragraph"]
-        page_text = str(s)
-    for attempt in range(0 if page_text is not None else 3):
-        try:
-            r = requests.get(url, timeout=40, headers=_HDR, allow_redirects=True)
-            r.raise_for_status()
-            if pagina_bloqueada(r.text):
-                raise RuntimeError("página de bloqueio ou incompleta no lugar do ato")
-            page_text = r.text
-            _FALHAS_CONTEUDO.discard(url)
-            break
-        except Exception as e:
-            if attempt < 2:
-                time.sleep(5 * (attempt + 1))
-            else:
-                print(f"[conteudo] falha ao baixar (3 tentativas) {url}: {e}")
-                _FALHAS_CONTEUDO.add(url)
-                return ""
+    # Texto do XML do INLABS lido nesta rodada (desde 01/12/2026 não se abre a
+    # página do ato no in.gov.br).
+    if url not in inlabs.TEXTOS:
+        print(f"[conteudo] sem texto do INLABS para {url}")
+        _FALHAS_CONTEUDO.add(url)
+        return ""
+    # O XML não tem a classe dou-paragraph: parágrafo comum vem sem classe.
+    s = BeautifulSoup(f'<div class="texto-dou">{inlabs.TEXTOS[url]}</div>', "html.parser")
+    for p in s.find_all("p"):
+        if not p.get("class"):
+            p["class"] = ["dou-paragraph"]
+    page_text = str(s)
 
     try:
         soup = BeautifulSoup(page_text, "html.parser")

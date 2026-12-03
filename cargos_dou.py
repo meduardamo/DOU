@@ -1,12 +1,11 @@
 import os
 import re
-import json
 from datetime import datetime
 
-import requests
-import gspread
 from bs4 import BeautifulSoup
-from google.oauth2.service_account import Credentials
+
+import dou_comum as C
+import inlabs
 
 try:
     from zoneinfo import ZoneInfo
@@ -24,16 +23,7 @@ SHEET_NAME = os.getenv("SHEET_NAME", "").strip()  # se vazio: usa a primeira aba
 if not SHEET_ID:
     raise RuntimeError("Env PLANILHA_CARGOS não definido.")
 
-DOU_URL_BASE = "https://www.in.gov.br/leiturajornal"
-DOU_MATERIA_BASE = "https://www.in.gov.br/en/web/dou/-/"
-
-HDR = {
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "User-Agent": (
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/126 Safari/537.36"
-    ),
-}
+DOU_MATERIA_BASE = "https://www.in.gov.br/en/web/dou/-/"  # link das linhas gravadas antes do INLABS
 
 CONTEUDO_MAX = int(os.getenv("DOU_CONTEUDO_MAX", "45000"))
 
@@ -134,76 +124,20 @@ def _termos_cargo_acionados(texto: str) -> list[str]:
             out.append(termo)
     return _dedupe(out)
 
-def _sess():
-    from requests.adapters import HTTPAdapter
-    from urllib3.util.retry import Retry
-
-    s = requests.Session()
-    r = Retry(
-        total=6,
-        connect=6,
-        read=6,
-        backoff_factor=0.7,
-        status_forcelist=(429, 500, 502, 503, 504),
-        allowed_methods=("GET",),
-        raise_on_status=False,
-    )
-    a = HTTPAdapter(max_retries=r)
-    s.mount("https://", a)
-    s.mount("http://", a)
-    return s
-
-HTTP = _sess()
-
-_CONTENT_CACHE: dict[str, str] = {}
-
 def _baixar_conteudo_pagina(url: str) -> str:
-    if not url:
+    """Texto do ato, do XML do INLABS lido nesta rodada."""
+    if url not in inlabs.TEXTOS:
+        print(f"sem texto do INLABS para {url}")
+        print("::warning::ato do DOU sem texto no DOU Cargos (ver o log).")
         return ""
-    if url in _CONTENT_CACHE:
-        return _CONTENT_CACHE[url]
-    import inlabs
-    if url in inlabs.TEXTOS:
-        txt = BeautifulSoup(inlabs.TEXTOS[url], "html.parser").get_text("\n", strip=True)
-        txt = re.sub(r"[ \t]+", " ", txt).strip()
-        if CONTEUDO_MAX and len(txt) > CONTEUDO_MAX:
-            txt = txt[:CONTEUDO_MAX] + "…"
-        return txt
-    try:
-        r = HTTP.get(url, timeout=(10, 75), headers=HDR, allow_redirects=True)
-        r.raise_for_status()
-        from dou_comum import pagina_bloqueada
-        if pagina_bloqueada(r.text):
-            raise RuntimeError("página de bloqueio ou incompleta no lugar do ato")
-        soup = BeautifulSoup(r.text, "html.parser")
-        for t in soup(["script", "style", "noscript"]):
-            t.decompose()
-
-        # ALTERAÇÃO: em vez de filtrar por classes específicas, pega o texto inteiro do bloco texto-dou
-        bloco = soup.select_one("article#materia div.texto-dou") or soup.select_one("div.texto-dou")
-        if bloco:
-            txt = bloco.get_text("\n", strip=True)
-            txt = re.sub(r"[ \t]+", " ", txt).strip()
-            if CONTEUDO_MAX and len(txt) > CONTEUDO_MAX:
-                txt = txt[:CONTEUDO_MAX] + "…"
-            _CONTENT_CACHE[url] = txt
-            return txt
-
-        txt = soup.get_text(" ", strip=True)
-        txt = re.sub(r"[ \t]+", " ", txt).strip()
-        if CONTEUDO_MAX and len(txt) > CONTEUDO_MAX:
-            txt = txt[:CONTEUDO_MAX] + "…"
-        _CONTENT_CACHE[url] = txt
-        return txt
-    except Exception as e:
-        print(f"falha ao baixar {url}: {e}")
-        print("::warning::ato do DOU não abriu no DOU Cargos (ver o log).")
-        return ""
+    txt = BeautifulSoup(inlabs.TEXTOS[url], "html.parser").get_text("\n", strip=True)
+    txt = re.sub(r"[ \t]+", " ", txt).strip()
+    if CONTEUDO_MAX and len(txt) > CONTEUDO_MAX:
+        txt = txt[:CONTEUDO_MAX] + "…"
+    return txt
 
 def raspa_dou2_dia(data_str: str, secoes: list[str]) -> dict:
-    from dou_comum import edicoes
-
-    lidas, _faltou = edicoes([(data_str, s) for s in secoes])
+    lidas, _faltou = C.edicoes([(data_str, s) for s in secoes])
     combined = {"jsonArray": []}
     for sec in secoes:
         arr = lidas.get((data_str, sec))
@@ -304,20 +238,6 @@ def procura_cargos(conteudo_raspado: dict) -> list[dict]:
 
     return achados
 
-def _gs_client():
-    scopes = [
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/drive",
-    ]
-    raw = os.getenv("GOOGLE_APPLICATION_CREDENTIALS_JSON")
-    if not raw:
-        raise RuntimeError("Secret GOOGLE_APPLICATION_CREDENTIALS_JSON não encontrado.")
-    info = json.loads(raw)
-    if "private_key" in info and "\\n" in info["private_key"]:
-        info["private_key"] = info["private_key"].replace("\\n", "\n")
-    creds = Credentials.from_service_account_info(info, scopes=scopes)
-    return gspread.authorize(creds)
-
 def _ensure_header(ws, header: list[str]):
     current = ws.row_values(1)
     if not current:
@@ -382,8 +302,7 @@ def salva_planilha(achados: list[dict]):
         print("sem itens de clipping.")
         return
 
-    gc = _gs_client()
-    sh = gc.open_by_key(SHEET_ID)
+    sh = C.abre_planilha(SHEET_ID, "PLANILHA_CARGOS")
 
     if SHEET_NAME:
         ws = sh.worksheet(SHEET_NAME)
