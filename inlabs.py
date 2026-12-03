@@ -122,6 +122,7 @@ def edicao(data: str, secao: str) -> list[dict]:
     nome = f"{dia}-{secao}.zip"
     guardado = _guardado(nome)
     if guardado and os.path.exists(guardado):
+        print(f"[{data} {secao}] lido do disco (baixado no passo anterior)")
         with open(guardado, "rb") as f:
             return le_zip(f.read(), secao)
     if nome not in _pasta(dia):
