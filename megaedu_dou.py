@@ -263,7 +263,9 @@ def le_regras(sh) -> list[Regra]:
     regras = []
     for r in vals[1:]:
         linha = {c: (r[i] if i < len(r) else "") for i, c in enumerate(cab)}
-        if not (linha.get("ID") or "").strip():
+        rid = (linha.get("ID") or "").strip()
+        # Sem ID, ou texto longo na coluna ID (legenda/nota da equipe), não é regra.
+        if not rid or len(rid) > 15:
             continue
         regras.append(Regra(linha))
     return regras
