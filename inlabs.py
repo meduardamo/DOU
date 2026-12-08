@@ -108,6 +108,19 @@ def le_zip(conteudo: bytes, secao: str) -> list[dict]:
     return [_item([a for _o, _n, a in sorted(v, key=lambda x: x[:2])], secao) for v in atos.values()]
 
 
+def _resumo_zip(conteudo: bytes) -> str:
+    """O que há num zip sem atos, para o log: "vazio" ou "3 arquivos: 2 .jpg, 1 .pdf"."""
+    nomes = zipfile.ZipFile(io.BytesIO(conteudo)).namelist()
+    if not nomes:
+        return "vazio"
+    ext: dict[str, int] = {}
+    for n in nomes:
+        e = os.path.splitext(n)[1].lower() or "sem extensão"
+        ext[e] = ext.get(e, 0) + 1
+    partes = ", ".join(f"{q} {e}" for e, q in sorted(ext.items()))
+    return f"{len(nomes)} arquivo{'s' if len(nomes) > 1 else ''}: {partes}"
+
+
 def _guardado(nome: str) -> str | None:
     pasta = os.getenv("INLABS_PASTA", "").strip()
     return os.path.join(pasta, nome) if pasta else None
@@ -116,7 +129,8 @@ def _guardado(nome: str) -> str | None:
 def edicao(data: str, secao: str) -> list[dict]:
     """Itens de uma seção num dia dd-mm-aaaa. RuntimeError se não deu para ler,
     ou se DO1, DO2 ou DO3 não está na pasta em dia útil (ainda não saiu; em
-    feriado dá um aviso a mais). Extra ou fim de semana sem arquivo: []."""
+    feriado dá um aviso a mais). Extra ou fim de semana sem arquivo, ou com
+    arquivo sem atos: []."""
     d = datetime.strptime(data, "%d-%m-%Y")
     dia = d.strftime("%Y-%m-%d")
     nome = f"{dia}-{secao}.zip"
@@ -135,7 +149,15 @@ def edicao(data: str, secao: str) -> list[dict]:
         raise RuntimeError(f"resposta do INLABS não é o arquivo ({len(r.content)} bytes)")
     itens = le_zip(r.content, secao)
     if not itens:
-        raise RuntimeError("arquivo do INLABS sem atos")
+        # Zip sem nenhum XML. Em DO1, DO2 ou DO3 de dia útil a edição ainda não
+        # subiu inteira: avisa e tenta de novo. Em extra ou fim de semana não há
+        # o que esperar (em 08/12/2026 o zip vazio da DO1E segurou a rodada das
+        # 5h40 por 3h); as rodadas seguintes releem o dia.
+        dentro = _resumo_zip(r.content)
+        if d.weekday() < 5 and secao in ("DO1", "DO2", "DO3"):
+            raise RuntimeError(f"arquivo do INLABS sem atos ({dentro})")
+        print(f"[{data} {secao}] arquivo do INLABS sem atos ({dentro}); segue sem a seção")
+        return []
     if guardado:
         os.makedirs(os.path.dirname(guardado), exist_ok=True)
         with open(guardado, "wb") as f:
