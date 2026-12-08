@@ -14,6 +14,10 @@ também" aceita estas formas:
     - "Só para as siglas: a, b ou c por perto"   os termos de uma palavra só
     - "a, b ou c por perto"   um desses perto de qualquer termo
     - "FNDE no texto E "registro de preços" no texto"   todos no ato
+    - "a, b, c" ou "a; b; c" (lista simples)   pelo menos um deles no ato
+"Órgão" (só em Palavra-chave): o ato precisa ser publicado por um desses
+órgãos ou citá-lo no texto ("Anatel" vale pela sigla ou por "Agência Nacional
+de Telecomunicações"). Vazio = qualquer órgão.
 "Ignorar se tiver": se o trecho a ignorar contém o próprio termo (o nome de
 uma coordenação que tem "educação digital" no meio), ele é apagado antes de
 procurar o termo; senão, o ato sai se tiver o trecho.
@@ -22,6 +26,7 @@ Tipo "Cargo": "cargo ou função de X". Pega nomeação, exoneração, designaç
 dispensa e tornar sem efeito no cargo X, quem quer que seja a pessoa.
 Tipo "Pessoa": nome da pessoa com verbo de ato de pessoal antes, na mesma
 frase; o nome só na assinatura não conta.
+Outros tipos (Teste SEI, Página) não são regra do DOU e ficam de fora.
 
 Lê as seções 1, 2 e 3 (e as extras) de ontem e de hoje, grava o que for novo
 na aba "Atos encontrados" (da planilha do secret PLANILHA_MEGAEDU_ACHADOS ou,
@@ -62,6 +67,21 @@ VAZIO = {"", "-", "—", "–"}
 # Sigla que em outro órgão quer dizer outra coisa (SGP = Secretaria de Gestão de
 # Pessoas): sem contexto na planilha, exige um destes por perto.
 SIGLA_PERTO = {"sgp": "MEC, Ministério da Educação ou Gestão Presente por perto"}
+
+# Coluna Órgão: sigla -> nomes por extenso que valem no órgão do ato ou no texto.
+ORGAO_NOMES = {
+    "mec": ["Ministério da Educação"],
+    "mcom": ["Ministério das Comunicações"],
+    "ministerio das comunicacoes": ["MCom"],
+    "ministerio da educacao": ["MEC"],
+    "anatel": ["Agência Nacional de Telecomunicações"],
+    "fnde": ["Fundo Nacional de Desenvolvimento da Educação"],
+    "inep": ["Instituto Nacional de Estudos e Pesquisas Educacionais"],
+    "telebras": ["Telecomunicações Brasileiras"],
+    "undime": ["União Nacional dos Dirigentes Municipais de Educação"],
+    "consed": ["Conselho Nacional de Secretários de Educação"],
+}
+TIPOS_DOU = ("palavra", "cargo", "pessoa")
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +150,8 @@ class Regra:
         self.siglas = {}          # termo (norm) -> regex da sigla no texto original
         self.janela = JANELA_PADRAO
         self.exigidos = []        # regex que precisa estar em qualquer lugar do ato
+        self.algum = []           # basta um destes em qualquer lugar do ato
+        self.orgaos = []          # (nome, [regex]): órgão do ato ou citado no texto
         self.apagar = []          # trechos apagados antes de procurar o termo
         self.excluir = []         # trechos que tiram o ato
         self.cargo_rx = None
@@ -145,6 +167,7 @@ class Regra:
             if not self.termos:
                 self.problemas.append("sem termos")
             self._le_contexto(g("Precisa ter também"))
+            self._le_orgao(self.orgao)
             if not self.contexto and not self.exigidos and not self.problemas:
                 soltas = [norm(t) for t, _rx in self.termos if norm(t) in SIGLA_PERTO]
                 if soltas:
@@ -190,7 +213,27 @@ class Regra:
             self._le_perto(txt)
             if self.contexto:
                 return
+        # Lista simples ("Escola, unidade escolar"): basta um deles no ato.
+        # Frase descritiva (item com mais de 6 palavras) continua como aviso.
+        partes = [p.strip(" .") for p in re.split(r"[;,]|\s+ou\s+", txt) if p.strip(" .")]
+        if partes and ":" not in txt and all(len(p.split()) <= 6 for p in partes):
+            self.algum = [rx for rx in (termo_rx(p) for p in partes) if rx]
+            if self.algum:
+                return
         self.problemas.append(f'não entendi "Precisa ter também": {txt}')
+
+    # -- Órgão -----------------------------------------------------------------
+    def _le_orgao(self, txt: str):
+        if txt in VAZIO:
+            return
+        for parte in re.split(r"[;/,]|\s+[–-]\s+", txt):
+            parte = parte.strip()
+            if parte in VAZIO:
+                continue
+            nomes = [parte] + ORGAO_NOMES.get(norm(parte), [])
+            rxs = [rx for rx in (termo_rx(n) for n in nomes) if rx]
+            if rxs:
+                self.orgaos.append((parte, rxs))
 
     def _le_perto(self, txt: str):
         resto = re.sub(r"(?i)\bpor perto\b\.?", "", txt)
@@ -267,6 +310,10 @@ def le_regras(sh) -> list[Regra]:
         # Sem ID, ou texto longo na coluna ID (legenda/nota da equipe), não é regra.
         if not rid or len(rid) > 15:
             continue
+        tipo = norm(linha.get("Tipo"))
+        if tipo and not tipo.startswith(TIPOS_DOU):
+            print(f"{rid}: tipo {linha.get('Tipo')!r} não é regra do DOU, fica de fora.")
+            continue
         regras.append(Regra(linha))
     return regras
 
@@ -318,6 +365,11 @@ def casa_palavra(regra: Regra, texto_n: str, hier_n: str, original: str = "") ->
     if any(rx.search(t) or rx.search(hier_n) for rx in regra.excluir):
         return None
     if regra.exigidos and not all(rx.search(t) for rx in regra.exigidos):
+        return None
+    if regra.algum and not any(rx.search(t) for rx in regra.algum):
+        return None
+    if regra.orgaos and not any(rx.search(hier_n) or rx.search(texto_n)
+                                for _n, rxs in regra.orgaos for rx in rxs):
         return None
     for termo, rx in regra.termos:
         sigla = regra.siglas.get(norm(termo))
@@ -616,6 +668,7 @@ def main():
         for r in regras:
             print(r, "termos:", [t for t, _ in r.termos], "contexto:", [x.pattern for x in r.contexto],
                   "só:", r.contexto_so, "janela:", r.janela, "exigidos:", [x.pattern for x in r.exigidos],
+                  "algum:", [x.pattern for x in r.algum], "órgão:", [n for n, _ in r.orgaos],
                   "apagar:", [x.pattern for x in r.apagar], "excluir:", [x.pattern for x in r.excluir],
                   "cargo:", r.cargo_rx and r.cargo_rx.pattern, "nome:", r.nome_rx and r.nome_rx.pattern)
         return
