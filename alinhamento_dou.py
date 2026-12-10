@@ -22,7 +22,7 @@ COL_PORTARIA = "Portaria"
 COL_LINK     = "Link"
 COL_RESUMO   = "Resumo"
 COL_CONTEUDO = "Conteúdo"
-COL_ALINH    = "Alinhamento"
+COL_ALINH    = "Relevância"  # até 10/12/2026, Alinhamento
 COL_JUST     = "Justificativa"
 COL_SECAO    = "Seção"
 
@@ -321,6 +321,8 @@ def process_sheet(ws) -> None:
 
     header, rows = values[0], values[1:]
     df = pd.DataFrame(rows, columns=header)
+    if COL_ALINH not in df.columns:
+        df = df.rename(columns={"Alinhamento": COL_ALINH})
     df = _ensure_cols(df)
 
     if COL_CONTEUDO not in df.columns:

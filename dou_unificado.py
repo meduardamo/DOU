@@ -1033,7 +1033,7 @@ COLS_GERAL = ["Data", "Palavra-chave", "Portaria", "Link", "Resumo", "Conteúdo"
 # Órgão (hierarchyStr da listagem do in.gov.br) fica no fim: o alinhamento regrava a aba com as
 # colunas conhecidas primeiro e as extras depois, então a ordem se mantém. A Síntese da Semana
 # (gerador-de-envios) lê o órgão daqui porque o servidor dela não abre a página do ato.
-COLS_CLIENTE = ["Data", "Cliente", "Palavra-chave", "Portaria", "Link", "Resumo", "Conteúdo", "Alinhamento", "Justificativa", "Seção", "Órgão"]
+COLS_CLIENTE = ["Data", "Cliente", "Palavra-chave", "Portaria", "Link", "Resumo", "Conteúdo", "Relevância", "Justificativa", "Seção", "Órgão"]
 
 
 def _ws_gid(ws) -> str:
@@ -1685,7 +1685,7 @@ _ENVIANDO_PENDENTE = False
 
 
 def _ler_alinhamento(planilha_clientes_id: str, clientes) -> dict[tuple, tuple[str, str]]:
-    """(cliente, link, palavra-chave) -> (Alinhamento, Justificativa), uma leitura por aba."""
+    """(cliente, link, palavra-chave) -> (Relevância, Justificativa), uma leitura por aba."""
     out: dict[tuple, tuple[str, str]] = {}
     sh = _gs_retry("abrir planilha de clientes", _gs_client_from_env().open_by_key,
                    planilha_clientes_id)
@@ -1700,7 +1700,8 @@ def _ler_alinhamento(planilha_clientes_id: str, clientes) -> dict[tuple, tuple[s
         cab = vals[0]
         try:
             il, ik = cab.index("Link"), cab.index("Palavra-chave")
-            ia, ij = cab.index("Alinhamento"), cab.index("Justificativa")
+            ia = cab.index("Relevância") if "Relevância" in cab else cab.index("Alinhamento")
+            ij = cab.index("Justificativa")
         except ValueError:
             continue
         for r in vals[1:]:
