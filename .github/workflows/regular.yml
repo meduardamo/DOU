@@ -109,7 +109,7 @@ jobs:
           python alinhamento_dou.py
 
       # Desde 16/11/2026 o email sai aqui, com o alinhamento já feito: o que o
-      # modelo marcou como Não Alinha ou Não se aplica vai no fim de cada
+      # modelo marcou como Fora do tema ou Rotina vai no fim de cada
       # cliente, em "Para conferir". always(): o email sai mesmo se o
       # alinhamento falhar.
       - name: Send DOU email

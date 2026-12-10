@@ -1235,7 +1235,7 @@ def salva_por_cliente(por_cliente: dict) -> tuple[int, dict, object | None, dict
     total_new    = 0
     inserted_map: dict[str, list] = {}
 
-    # Links que o alinhamento apagou por "Não Alinha" (aba oculta _descartadas):
+    # Links que o alinhamento apagou por Fora do tema, antes Não Alinha (aba oculta _descartadas):
     # não voltam para a aba nem para o email.
     descartadas: dict[str, set[str]] = {}
     try:
@@ -1455,21 +1455,25 @@ def _build_html_email_geral(
 
 
 def _fora_do_alinhamento(it: dict) -> bool:
-    """Não Alinha ou Não se aplica. Sem classificação (alinhamento falhou ou
-    não rodou) conta como dentro: na dúvida o item fica na lista principal."""
-    a = _normalize(it.get("alinhamento") or "")
-    return a.startswith("nao")
+    """Fora do tema ou Rotina (antes Não Alinha ou Não se aplica). Sem
+    classificação (alinhamento falhou ou não rodou) conta como dentro: na dúvida
+    o item fica na lista principal."""
+    a = _normalize(it.get("alinhamento") or "").strip()
+    return a in _ETIQUETA_CONFERIR
 
 
 # Ligado em 16/11/2026 (aprovado por ela): relevante x provável lixo. Para o
 # formato anterior, DOU_CONFERIR_COMPACTO=0.
 CONFERIR_COMPACTO = os.getenv("DOU_CONFERIR_COMPACTO", "1").strip().lower() not in ("0", "false", "nao", "não")
 
-# Classificação do modelo em palavras da equipe: (texto da etiqueta, cor, fundo).
-# Etiquetas neutras: lixo não é "contra o cliente", é "sem relação".
+# Classificação do modelo: (texto da etiqueta, cor, fundo). Desde 10/12/2026 a
+# etiqueta é o próprio rótulo da planilha; as grafias antigas seguem valendo
+# para linhas gravadas antes da troca.
 _ETIQUETA_CONFERIR = {
-    "nao alinha": ("Sem relação com o cliente", "#5F5F5F", "#E4E2DB"),
-    "nao se aplica": ("Ato de rotina", "#5F5F5F", "#E4E2DB"),
+    "fora do tema": ("Fora do tema", "#5F5F5F", "#E4E2DB"),
+    "rotina": ("Rotina", "#5F5F5F", "#E4E2DB"),
+    "nao alinha": ("Fora do tema", "#5F5F5F", "#E4E2DB"),
+    "nao se aplica": ("Rotina", "#5F5F5F", "#E4E2DB"),
 }
 
 
@@ -1618,7 +1622,7 @@ def _build_html_email_clientes(
             if kws_join != "-":
                 corpo += L.subsecao(" · ".join(k.strip() for k in kws_join.split(";") if k.strip()))
             corpo += _itens_dou(its_sorted, 30)
-        # Desde 16/11/2026 o DOU não apaga o Não Alinha: o item vem no fim do
+        # Desde 16/11/2026 o DOU não apaga o Fora do tema: o item vem no fim do
         # cliente, com a justificativa do modelo, para a equipe conferir.
         if conferir:
             conferir.sort(key=lambda x: ((x.get("alinhamento") or ""), (x.get("secao") or ""),
@@ -1639,7 +1643,7 @@ def _build_html_email_clientes(
                      f'<div style="font:600 14px/1.6 {L.FONTE};color:{L.TINTA}">{nomes}</div>'
                      f'</td></tr>') + corpo
         corpo += _anexo_descartados(descartados, 20)
-        # Relevante = o modelo marcou Alinha/Parcial ou ainda não classificou,
+        # Relevante = o modelo marcou Relevante ou Relevante em parte, ou ainda não classificou,
         # seja o ato favorável ou contrário ao cliente.
         n_rel = total - n_conferir
         nums = [(n_rel, "relevante" if n_rel == 1 else "relevantes"), (n_conferir, "descartados na triagem"),
