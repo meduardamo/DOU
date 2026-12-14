@@ -923,6 +923,31 @@ _ROTINA_COLEGIADO = re.compile(
 )
 
 
+# Compra de alimentos para merenda ou PAA por prefeitura, governo estadual ou
+# escola federal (chamada pública da agricultura familiar, dispensa, resultado,
+# suspensão). É rotina de compra, sem política. Decisão dela em 14/12/2026;
+# em dezembro eram 16 linhas na Desiderata, 5 no IDEC e algumas no Infinis.
+# Resolução do FNDE, regra do PNAE e conselho de alimentação escolar seguem.
+_COMPRA_ALIMENTO = re.compile(
+    r"\bagricultura\s+familiar\b|\bagricultores?\s+familiares?\b"
+    r"|\bgeneros\s+alimenticios\b|\baquisicao\s+de\s+alimentos\b"
+)
+_COMPRA_FORMA = re.compile(
+    r"\bchamada\s+publica\b|\bchamamento\s+publico\b|\bdispensa\b|\bjulgamento\b|\baquisicao\b"
+)
+_COMPRADOR_FEDERAL = re.compile(r"\binstituto\s+federal\b|\buniversidade\b|\bcolegio\b|\bescola\b")
+
+
+def _is_compra_alimento_local(titulo: str, resumo: str, orgao: str, secao: str) -> bool:
+    if secao not in {"DO3", "DO3E"}:
+        return False
+    tr = _normalize_ws(f"{titulo} {resumo}")
+    if not (_COMPRA_ALIMENTO.search(tr) and _COMPRA_FORMA.search(tr)):
+        return False
+    org = _normalize_ws(orgao)
+    return not org.startswith("ministerio") or bool(_COMPRADOR_FEDERAL.search(org))
+
+
 def _is_rotina_administrativa(titulo: str, resumo: str) -> bool:
     t = _normalize_ws(titulo)
     r = _normalize_ws(resumo)
@@ -1034,6 +1059,9 @@ def procura_termos_clientes(conteudo_raspado: dict | None, campo_secao: str = "s
             continue
 
         if _is_rotina_administrativa(titulo, resumo):
+            continue
+
+        if _is_compra_alimento_local(titulo, resumo, r.get("hierarchyStr", "") or "", secao):
             continue
 
         titulo_resumo_norm = _normalize_ws(titulo + " " + resumo)
