@@ -450,13 +450,32 @@ def _is_fora_de_escopo(text: str, apenas_ato: bool = False) -> bool:
 _HOMOLOGA_PARECER_CNE_REGEX = re.compile(r"\bhomologo\b.{0,40}\bparecer cne (cp|ceb)\b")
 
 
+_OUTORGA_NOME = re.compile(r"\b(?:superintendencia|gerencia|gerente|superintendente)\s+de\s+outorgas?\b(?:\s+e\s+recursos\s+a\s+prestacao)?")
+_ACORDAO_PALAVRA = re.compile(r"\bacordao\b")
+_ACORDAO_POLITICA = re.compile(
+    r"\bcg\s+fust\b|\bconselho\s+gestor\s+do\s+(?:fust|fundo\s+de\s+universalizacao)\b"
+    r"|\bconselho\s+diretor\s+da\s+anatel\b|\bagencia\s+nacional\s+de\s+telecomunicacoes\b"
+)
+_ACORDAO_ANATEL = re.compile(r"\banatel\b|\bagencia\s+nacional\s+de\s+telecomunicacoes\b")
+_ACORDAO_ANATEL_TEMA = re.compile(r"\bescolas?\b|\bconsulta\s+publica\b|\bregulamento\b")
+
+
 def _is_blocked(text: str) -> bool:
     if not text:
         return False
     nt = _normalize_ws(text)
 
+    # Nome de unidade não é assunto: "Superintendência de Outorga e Recursos à
+    # Prestação" assina consulta pública da Anatel e casava com "outorga".
+    nt_lista = _OUTORGA_NOME.sub(" ", nt)
+    # Acórdão de colegiado que decide política (Conselho Gestor do Fust, Anatel
+    # sobre escola, consulta pública ou regulamento) não é acórdão de caso.
+    if _ACORDAO_POLITICA.search(nt_lista) and (
+            not _ACORDAO_ANATEL.search(nt_lista) or _ACORDAO_ANATEL_TEMA.search(nt_lista)):
+        nt_lista = _ACORDAO_PALAVRA.sub(" ", nt_lista)
+
     for pat in EXCLUDE_PATTERNS:
-        if pat and pat.search(nt):
+        if pat and pat.search(nt_lista):
             return True
 
     # aplica o novo bloqueio aqui
@@ -486,13 +505,43 @@ def _is_bebidas_ato_irrelevante(texto_bruto: str) -> bool:
     return False
 
 
-def _is_ato_decisao_empresa_irrelevante(texto_bruto: str) -> bool:
+# Termos de ato de empresa (CNPJ, NCM, DRF...). Em despacho, RE, decisão, ato
+# declaratório e extrato valem no texto inteiro, como antes. Em norma
+# (portaria, resolução que não é RE, lei, decreto, edital que não é citação)
+# só valem no título e no resumo, onde o ato nomeia a empresa: no texto
+# inteiro derrubavam norma que só cita CNPJ numa tabela ou na regra de adesão.
+# Auditoria de 07 a 14/12/2026: edital da eleição do Conanda, Portaria
+# MMulheres 180 (Protocolo Mulheres e Emergências Climáticas), inquérito do
+# MPDFT sobre GLP-1, bolsas de residência da SGTES.
+_ATO_EMPRESA_EXCLUDE_PATS = [
+    re.compile(r"\b" + r"\s+".join(map(re.escape, _normalize_ws(t).split())) + r"(?:s|\d+\w*)?\b")
+    for t in _ATO_EMPRESA_EXCLUDE_TERMS
+]
+_TITULO_NORMA = re.compile(
+    r"^(?:portarias?|resolucao(?!\s+re\b)|resolucoes(?!\s+re\b)|leis?|decretos?|medida\s+provisoria|"
+    r"instrucao\s+normativa|editais|edital|protocolo|convenios?\s+icms)\b"
+)
+# Ato de um estabelecimento ou lista de bolsistas segue barrado como antes
+# (CEBAS, habilitação de estabelecimento, bolsas de residência, Reidi).
+_EMPRESA_CASO = re.compile(
+    r"\bcebas\b|\bhabilita\w*\s+(?:o\s+)?estabelecimentos?\b|\bbolsas?\s+(?:de|para)\s+(?:a\s+)?residencia\b|\bcertificacao\s+de\s+entidades?\s+beneficentes?\b|\bconcorreram\s+as\s+bolsas\b|\breidi\b|\bdecreto\s+n\s*6\s+144\b"
+)
+_EDITAL_CASO = re.compile(r"\b(?:citad[oa]s?|notificad[oa]s?|intimad[oa]s?|citacao|notificacao|intimacao)\b")
+
+
+def _is_ato_decisao_empresa_irrelevante(texto_bruto: str, titulo: str = "", resumo: str = "") -> bool:
     nt = _normalize_ws(texto_bruto)
     if _ATO_EMPRESA_DECISAO_REGEX.search(nt):
         return True
-    if any(t in nt for t in _ATO_EMPRESA_EXCLUDE_TERMS):
+    tr = _normalize_ws(f"{titulo} {resumo}")
+    if any(p.search(tr) for p in _ATO_EMPRESA_EXCLUDE_PATS):
         return True
-    return False
+    if _EMPRESA_CASO.search(tr) and any(p.search(nt) for p in _ATO_EMPRESA_EXCLUDE_PATS):
+        return True
+    t = _normalize_ws(titulo)
+    if titulo and _TITULO_NORMA.search(t) and not (t.startswith("edita") and _EDITAL_CASO.search(tr)):
+        return False
+    return any(p.search(nt) for p in _ATO_EMPRESA_EXCLUDE_PATS)
 
 
 def _is_idec_irrelevante(texto_bruto: str) -> bool:
@@ -651,6 +700,9 @@ TERMOS_SECAO_3 = [
     "chamamento público", "chamamentos públicos",
     "credenciamento", "credenciamentos",
     "seleção pública", "seleções públicas",
+    # Projeto do governo com organismo internacional (InovaSAN, MDS/ABC/PMA,
+    # 10/12/2026). "Acordo de cooperação" sozinho soltaria dezenas de ACT de rotina.
+    "cooperação técnica internacional",
 ]
 _PATTERNS_SECAO_3 = [
     (termo, _wholeword_pattern(termo)) for termo in TERMOS_SECAO_3
@@ -739,7 +791,7 @@ def procura_termos(conteudo_raspado: dict | None, campo_secao: str = "secao") ->
                 if _is_bebidas_ato_irrelevante(f"{titulo}\n{resumo}\n{conteudo_pagina or ''}"):
                     continue
 
-            if _is_ato_decisao_empresa_irrelevante(f"{titulo}\n{resumo}\n{conteudo_pagina or ''}"):
+            if _is_ato_decisao_empresa_irrelevante(f"{titulo}\n{resumo}\n{conteudo_pagina or ''}", titulo, resumo):
                 continue
 
             resultados_por_palavra[palavra].append({
@@ -926,11 +978,32 @@ _TRECHOS_IGNORADOS_POR_KW = {
     # 743 -> 601 de ruído, 0 alinhada perdida). "Na internet" solto ficou de
     # fora: tiraria 80 de 127 alinhadas (resolução da ANS, consulta pública
     # da Anatel e do CMN que só casaram por citar o site).
+    # 14/12/2026: "por meio da internet", "sítio na internet" e afins (edital
+    # de pós-graduação, concurso e seleção, que satisfaziam o [com: ensino]).
+    # Auditoria de 07 a 14/12: tira 37 entradas, nenhuma Relevante.
     "internet": re.compile(
         r"\bsistemas\s+para\s+internet\b"
         r"|\bcarf\s+na\s+internet\b"
         r"|\batas?\s+na\s+internet\b"
+        r"|\b(?:por\s+meio\s+da|pela|via)\s+internet\b"
+        r"|\b(?:sitio|site|pagina|endereco)\s+(?:eletronico\s+|oficial\s+)?(?:na|da)\s+internet\b"
+        r"|\bna\s+internet\s+(?:no|nos)\s+(?:endereco|sitio|site)s?\b"
     ),
+    # Forma de pagamento de taxa (editais do TCU pelo PagTesouro, anuidade de
+    # conselho). 14/12/2026: tira 10 entradas do IDEC, todas Rotina.
+    "cartão de crédito": re.compile(
+        r"\b(?:pix|boleto|pagtesouro)\b.{0,60}\bcartao\s+de\s+credito\b"
+        r"|\bcartao\s+de\s+credito\b.{0,20}\b(?:pix|boleto)\b"
+    ),
+    # Nome do departamento da Funasa que assina ato de pessoal.
+    "saúde ambiental": re.compile(r"\bdepartamento\s+de\s+saude\s+ambiental\b"),
+    # Atendimento especial a candidata gestante em edital de concurso.
+    "gestantes": re.compile(
+        r"\b(?:candidat[oa]s?)\b.{0,40}\bgestantes?\b"
+        r"|\bgestantes?\b.{0,40}\b(?:atendimento\s+especial|realizacao\s+da\s+prova)\b"
+    ),
+    # Número solto (resolução de saneante da Anvisa); a Lei 10.216 continua.
+    "10.216": re.compile(r"(?<!\blei\s)(?<!\blei\sn\s)\b10\s+216\b"),
 }
 
 
@@ -997,7 +1070,7 @@ def procura_termos_clientes(conteudo_raspado: dict | None, campo_secao: str = "s
             if _is_bebidas_ato_irrelevante(alltxt):
                 continue
 
-        if _is_ato_decisao_empresa_irrelevante(alltxt):
+        if _is_ato_decisao_empresa_irrelevante(alltxt, titulo, resumo):
             continue
 
         for cliente, kw in hits:
