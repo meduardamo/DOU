@@ -816,6 +816,9 @@ def procura_termos(conteudo_raspado: dict | None, campo_secao: str = "secao") ->
 # Palavras-chave por cliente
 # ---------------------------------------------------------------------------
 
+# Quem manda nas palavras-chave é a planilha "Eixo | Escopo e palavras-chave dos
+# clientes", lida a cada rodada (palavras_planilha.py). Este bloco diz quais são os
+# clientes e o tema de cada um, e é a reserva se a planilha não abrir.
 CLIENT_THEME_DATA = """
 ISG|Educação|tempo integral; fundeb; ensino técnico profissionalizante; educação profissional e tecnológica; ensino médio [exceto em: exame nacional do ensino médio]; infraestrutura escolar; ensino fundamental integral; plano nacional de educação; programa pé-de-meia; pneerq; conselho nacional de educação; pdde; sne; sistema nacional de educação; celular nas escolas; conselhos de educação; educação domiciliar; ensino domiciliar; homeschooling; política nacional de alfabetização; compromisso nacional criança alfabetizada; criança alfabetizada; políticas de alfabetização; meta de alfabetização; alfabetização estruturada; saeb; sistema de avaliação da educação básica; ideb; índice de desenvolvimento da educação básica; evasão escolar; FNDE [com: obra | obras | construção | construções | construída | construídas | construído | construídos | construir | reforma | reformas | ampliação | ampliações | infraestrutura | financiamento | tempo integral | educação integral]; fundo nacional de desenvolvimento da educação [com: obra | obras | construção | construções | construída | construídas | construído | construídos | construir | reforma | reformas | ampliação | ampliações | infraestrutura | financiamento | tempo integral | educação integral]
 IU|Educação|recomposição da aprendizagem; recomposição das aprendizagens; recomposição de aprendizagens; educação em tempo integral; fundeb; educação e equidade; educação profissional e tecnológica; ensino técnico profissionalizante; gestão educacional; diretores escolares; magistério; valorização dos profissionais da educação; ensino médio [exceto em: exame nacional do ensino médio]; adaptações de escolas; infraestrutura escolar; educação ambiental [sem: animal | animais]; climatização nas escolas; plano nacional de educação; pdde; programa pé de meia; saeb; sistema de avaliação da educação básica; ideb; índice de desenvolvimento da educação básica; conselho nacional de educação; vaat; vaar; secretaria estadual de educação; celular nas escolas; ead; escolas conectadas; educação conectada; lei nº 14.172; FNDE [com: obra | obras | construção | construções | construída | construídas | construído | construídos | construir | reforma | reformas | ampliação | ampliações | infraestrutura | financiamento | tempo integral | educação integral]; fundo nacional de desenvolvimento da educação [com: obra | obras | construção | construções | construída | construídas | construído | construídos | construir | reforma | reformas | ampliação | ampliações | infraestrutura | financiamento | tempo integral | educação integral]; conectividade [com: escola | escolas | escolar | escolares | estudante | estudantes | aluno | alunos | ensino | professor | professores]; internet [com: escola | escolas | escolar | escolares | estudante | estudantes | aluno | alunos | ensino | professor | professores]; banda larga [com: escola | escolas | escolar | escolares | estudante | estudantes | aluno | alunos | ensino | professor | professores]; eventos climáticos extremos [com: escola | escolas | escolar | escolares | ensino | aulas]
@@ -880,14 +883,32 @@ def _casa_kw(pat, regra, termos, texto: str) -> bool:
     return True
 
 
-CLIENT_PATTERNS: list[tuple] = []
-for _cli, _kws in CLIENT_KEYWORDS.items():
-    for _kw in _kws:
-        _base, _regra, _termos = _separar_regra(_kw)
-        _pat = _wholeword_pattern(_base)
-        if _pat:
-            CLIENT_PATTERNS.append((_pat, _cli, _base, _regra,
-                                    [t for t in map(_wholeword_pattern, _termos) if t]))
+def _monta_padroes(palavras: dict[str, list[str]]) -> list[tuple]:
+    padroes = []
+    for cli, kws in palavras.items():
+        for kw in kws:
+            base, regra, termos = _separar_regra(kw)
+            pat = _wholeword_pattern(base)
+            if pat:
+                padroes.append((pat, cli, base, regra,
+                                [t for t in map(_wholeword_pattern, termos) if t]))
+    return padroes
+
+
+CLIENT_PATTERNS: list[tuple] = _monta_padroes(CLIENT_KEYWORDS)
+_PALAVRAS = None  # palavras_planilha.Palavras, depois de lida a planilha
+
+
+def carrega_palavras() -> None:
+    """Troca a lista do código pela da planilha, uma vez por rodada."""
+    global CLIENT_KEYWORDS, CLIENT_PATTERNS, _PALAVRAS
+    if _PALAVRAS is not None:
+        return
+    from palavras_planilha import Palavras
+    _PALAVRAS = Palavras(CLIENT_THEME_DATA, "DOU", _gs_client_from_env)
+    CLIENT_KEYWORDS = _parse_client_keywords(_PALAVRAS.bloco)
+    CLIENT_PATTERNS = _monta_padroes(CLIENT_KEYWORDS)
+
 
 # Trechos apagados do texto antes de procurar uma palavra-chave específica.
 # "magistério" é nome de carreira federal (Lei 12.772) e aparece em todo ato
@@ -1118,6 +1139,15 @@ def procura_termos_clientes(conteudo_raspado: dict | None, campo_secao: str = "s
                     "orgao": (r.get("hierarchyStr", "") or "").strip(),
                 }
             agreg[key]["kws"].add(kw)
+
+    # Palavra nova na planilha que trouxe resultado demais: sai desta rodada e
+    # fica pausada. O ato que também casou com outra palavra do cliente continua.
+    if _PALAVRAS is not None:
+        amplas = _PALAVRAS.amplas(Counter((c, kw) for (c, _l), d in agreg.items() for kw in d["kws"]))
+        for chave, d in list(agreg.items()):
+            d["kws"] = {kw for kw in d["kws"] if (chave[0], kw) not in amplas}
+            if not d["kws"]:
+                del agreg[chave]
 
     por_cliente: dict[str, list] = {c: [] for c in CLIENT_KEYWORDS}
     for (_cli, _href), d in agreg.items():
@@ -1967,6 +1997,7 @@ def executar_regular(data: str | None = None):
     geral = procura_termos(conteudo)
     _qtd_g, ins_g, _sh, ws_geral = salva_na_base(geral)
 
+    carrega_palavras()
     por_cliente = procura_termos_clientes(conteudo)
     _qtd_c, ins_c, _sh_c, _gids = salva_por_cliente(por_cliente)
 
@@ -1989,6 +2020,7 @@ def executar_extra(data: str | None = None):
     geral = procura_termos(conteudo)
     _qtd_g, ins_g, _sh, ws_geral = salva_na_base(geral)
 
+    carrega_palavras()
     por_cliente = procura_termos_clientes(conteudo)
     _qtd_c, ins_c, _sh_c, _gids = salva_por_cliente(por_cliente)
 
