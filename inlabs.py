@@ -53,7 +53,11 @@ def _sessao() -> requests.Session:
                    headers=CAB, timeout=(10, 60))
         r.raise_for_status()
         if not s.cookies.get("inlabs_session_cookie"):
-            raise ErroLogin("INLABS não aceitou o login")
+            # O que a página disse (senha, conta bloqueada, manutenção), sem o email.
+            txt = " ".join(BeautifulSoup(r.text, "html.parser").get_text(" ").split())
+            txt = txt.replace(email, "[email]")
+            raise ErroLogin(f"INLABS não aceitou o login (HTTP {r.status_code}, {r.url}, "
+                            f"cookies {sorted(s.cookies.keys())}): {txt[:400]}")
         _SESSAO = s
     return _SESSAO
 
