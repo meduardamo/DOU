@@ -103,7 +103,11 @@ jobs:
           EMAIL: ${{ secrets.EMAIL }}
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           DESTINATARIOS_MEGAEDU: ${{ secrets.DESTINATARIOS_MEGAEDU }}
-          DOU_ESPERA_MIN: "180"  # seção fora do ar (502): nova tentativa a cada 10 min por até 3h
+          # Espera de até 3h só se o passo anterior leu a edição inteira. Se ele
+          # já esperou 3h e desistiu, a MegaEdu tenta uma vez e segue: as duas
+          # esperas juntas passam das 6h do GitHub e o email não sai (17/12/2026).
+          DOU_ESPERA_MIN: ${{ (steps.regular.outcome == 'success' && steps.regular.outputs.faltou == '') && '180' || '0' }}
+        timeout-minutes: 120  # garante tempo para o alinhamento e o email
         run: |
           python megaedu_dou.py
 

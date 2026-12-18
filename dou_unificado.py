@@ -1993,6 +1993,12 @@ def avisa_secoes_faltando(data: str, secoes: list[str]) -> None:
 def executar_regular(data: str | None = None):
     conteudo = raspa_dou(data=data)
     avisa_secoes_faltando(data or now_br().strftime("%d-%m-%Y"), _SECOES_FALTANDO)
+    # Para o regular.yml: com seção faltando, a MegaEdu não espera mais 3h
+    # (em 17/12/2026 as duas esperas somaram 6h e o GitHub cancelou o email).
+    saida = os.getenv("GITHUB_OUTPUT")
+    if saida:
+        with open(saida, "a", encoding="utf-8") as f:
+            f.write(f"faltou={','.join(_SECOES_FALTANDO)}\n")
 
     geral = procura_termos(conteudo)
     _qtd_g, ins_g, _sh, ws_geral = salva_na_base(geral)
